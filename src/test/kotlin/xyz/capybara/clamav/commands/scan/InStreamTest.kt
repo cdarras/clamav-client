@@ -11,7 +11,6 @@ import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
 import xyz.capybara.clamav.FakeClamd
-import xyz.capybara.clamav.InvalidOptionValueException
 import xyz.capybara.clamav.StreamSizeLimitException
 import xyz.capybara.clamav.commands.scan.result.ScanResult
 import java.io.ByteArrayInputStream
@@ -125,7 +124,7 @@ class InStreamTest {
     @ParameterizedTest
     @ValueSource(ints = [0, -1])
     fun `should throw exception if chunkSize is less than or equal to 0`(chunkSize: Int) {
-        assertThatExceptionOfType(InvalidOptionValueException::class.java)
+        assertThatExceptionOfType(IllegalArgumentException::class.java)
             .isThrownBy { InStream(ByteArrayInputStream(ByteArray(0)), chunkSize) }
     }
 }

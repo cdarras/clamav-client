@@ -67,15 +67,13 @@ class ScanResponseParsingTest {
 
     @Test
     fun `should fail when errors are reported without any virus found`() {
-        assertThatExceptionOfType(ClamavException::class.java)
+        assertThatExceptionOfType(ScanFailureException::class.java)
             .isThrownBy { scanWithResponse("/data/a.txt: OK\n/data/locked.txt: Access denied. ERROR") }
-            .withCauseExactlyInstanceOf(ScanFailureException::class.java)
     }
 
     @Test
     fun `should fail with a dedicated exception when the daemon size limit is exceeded`() {
-        assertThatExceptionOfType(ClamavException::class.java)
+        assertThatExceptionOfType(StreamSizeLimitException::class.java)
             .isThrownBy { scanWithResponse(FakeClamd.SIZE_LIMIT_RESPONSE) }
-            .withCauseExactlyInstanceOf(StreamSizeLimitException::class.java)
     }
 }

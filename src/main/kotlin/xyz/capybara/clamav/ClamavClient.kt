@@ -157,14 +157,10 @@ constructor(val server: InetSocketAddress,
 
     @Throws(ClamavException::class)
     private fun <T> sendCommand(command: Command<T>): T {
-        try {
-            if (command.commandString in availableCommands) {
-                return command.send(server, timeoutMillis)
-            }
+        if (command.commandString !in availableCommands) {
             throw UnsupportedCommandException(command.commandString)
-        } catch (cause: RuntimeException) {
-            throw ClamavException(cause)
         }
+        return command.send(server, timeoutMillis)
     }
 
     companion object {

@@ -132,7 +132,7 @@ class ClamavClientTest {
             val client = ClamavClient(clamd.address, timeoutMillis = 300)
 
             assertTimeoutPreemptively(Duration.ofSeconds(10)) {
-                assertThatExceptionOfType(ClamavException::class.java)
+                assertThatExceptionOfType(ClamavTimeoutException::class.java)
                     .isThrownBy { client.ping() }
                     .havingRootCause()
                     .isInstanceOf(SocketTimeoutException::class.java)

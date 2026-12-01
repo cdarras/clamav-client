@@ -2,9 +2,8 @@ package xyz.capybara.clamav.commands
 
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
-import xyz.capybara.clamav.ClamavException
-import xyz.capybara.clamav.CommunicationException
-import xyz.capybara.clamav.UnknownCommandException
+import xyz.capybara.clamav.UnsupportedCommandException
+import xyz.capybara.clamav.toClamavException
 import java.io.IOException
 import java.io.InputStream
 import java.net.InetSocketAddress
@@ -59,7 +58,7 @@ internal abstract class Command<out T> {
                 readResponse(socket.getInputStream())
             }
         } catch (e: IOException) {
-            throw CommunicationException(e)
+            throw e.toClamavException()
         }
     }
 
@@ -70,7 +69,7 @@ internal abstract class Command<out T> {
     protected fun processResponse(response: ByteArray): T {
         val responseString = removeResponseTerminator(response.toString(StandardCharsets.UTF_8))
         if (responseString == "UNKNOWN COMMAND") {
-            throw UnknownCommandException(commandString)
+            throw UnsupportedCommandException(commandString)
         }
         logger.debug("{} - Response: {}", commandString, responseString)
         return parseResponse(responseString)
@@ -82,15 +81,7 @@ internal abstract class Command<out T> {
 
     enum class CommandFormat(val prefix: Char, val terminator: Char) {
         NULL_CHAR('z', '\u0000'),
-        NEW_LINE('n', '\n');
-
-        companion object {
-            fun fromPrefix(prefix: Char): CommandFormat = when(prefix) {
-                'z' -> NULL_CHAR
-                'n' -> NEW_LINE
-                else -> throw ClamavException(IllegalArgumentException(prefix.toString()))
-            }
-        }
+        NEW_LINE('n', '\n')
     }
 
     companion object {

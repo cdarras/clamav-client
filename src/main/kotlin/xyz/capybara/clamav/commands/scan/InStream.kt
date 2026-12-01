@@ -1,7 +1,6 @@
 package xyz.capybara.clamav.commands.scan
 
-import xyz.capybara.clamav.CommunicationException
-import xyz.capybara.clamav.InvalidOptionValueException
+import xyz.capybara.clamav.toClamavException
 import xyz.capybara.clamav.commands.scan.result.ScanResult
 import xyz.capybara.clamav.commands.withConnection
 import java.io.BufferedOutputStream
@@ -20,8 +19,7 @@ internal class InStream(private val inputStream: InputStream,
     override val format
         get() = CommandFormat.NULL_CHAR
 
-    private val chunkSize = chunkSize.takeIf { it > 0 }
-        ?: throw InvalidOptionValueException(commandString, "chunkSize", "must be greater than 0")
+    private val chunkSize = chunkSize.also { require(it > 0) { "chunkSize must be greater than 0: $it" } }
 
     override fun send(server: InetSocketAddress, timeoutMillis: Int): ScanResult {
         try {
@@ -37,7 +35,7 @@ internal class InStream(private val inputStream: InputStream,
                 readResponse(socket.getInputStream())
             }
         } catch (e: IOException) {
-            throw CommunicationException(e)
+            throw e.toClamavException()
         }
     }
 

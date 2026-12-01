@@ -248,8 +248,7 @@ class ClamavClientIT {
         }
 
         // When / Then
-        val exception = assertThrows<ClamavException> { clamavClient.scan(oneGibibyte) }
-        then(exception.cause).isInstanceOf(StreamSizeLimitException::class.java)
+        assertThrows<StreamSizeLimitException> { clamavClient.scan(oneGibibyte) }
     }
 
     class KGenericContainer(imageName: String) : GenericContainer<KGenericContainer>(imageName)
