@@ -1,5 +1,26 @@
 # Changelog
 
+## 2.3.0
+
+### Features
+
+- `StreamSizeLimitException` (a `ScanFailureException`) when a stream exceeds the `StreamMaxLength` limit of the
+  daemon. When the daemon closes the connection before the end of the stream, its response is now read instead of
+  reporting a communication error (except on Windows, which discards the response when the connection is reset).
+- Automatic module name `xyz.capybara.clamav` for the Java module system.
+- Default chunk size for stream scanning raised from 2 KiB to 64 KiB.
+
+### Fixes
+
+- File paths containing `": "` are no longer cut in the scan results.
+- Errors reported along with found viruses by multi-file scans are logged as warnings instead of being silently
+  dropped. A response mixing `OK` and `ERROR` lines now fails with a `ScanFailureException` instead of an
+  `InvalidResponseException`.
+
+### Tests
+
+- Integration tests: EICAR signature split across chunks of 1, 7 and 64 bytes (#9), stream size limit.
+
 ## 2.2.0
 
 ### Fixes

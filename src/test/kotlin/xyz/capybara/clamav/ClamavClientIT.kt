@@ -3,12 +3,15 @@ package xyz.capybara.clamav
 import org.assertj.core.api.BDDAssertions.then
 import org.assertj.core.data.MapEntry.entry
 import org.junit.jupiter.api.*
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import org.testcontainers.containers.BindMode
 import org.testcontainers.containers.GenericContainer
 import org.testcontainers.containers.output.Slf4jLogConsumer
 import org.testcontainers.junit.jupiter.Container
 import org.testcontainers.junit.jupiter.Testcontainers
 import xyz.capybara.clamav.commands.scan.result.ScanResult
+import java.io.InputStream
 import java.nio.file.Path
 import java.nio.file.Paths
 import java.util.*
@@ -205,6 +208,40 @@ class ClamavClientIT {
                 )
             )
         }
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = [1, 7, 64])
+    fun `should detect a virus (EICAR test file) whose signature is split across many chunks`(chunkSize: Int) {
+        // Given: the 68 bytes of the EICAR test file, sent in chunks smaller than the signature itself
+        val eicar = javaClass.getResource("/$LOCAL_EICAR_PATH").readBytes()
+
+        val virusFound = assertDoesNotThrow {
+            clamavClient.scan(eicar.inputStream(), chunkSize)
+        }
+
+        // Then: the daemon reassembles the stream before scanning it
+        then(virusFound).isEqualTo(ScanResult.VirusFound(mapOf("stream" to listOf(EICAR_SIGNATURE))))
+    }
+
+    @Test
+    fun `should report that a stream exceeds the size limit of a ClamAV server`() {
+        // Given: 1 GiB of zeros, generated on the fly, far above the default StreamMaxLength of clamd
+        val oneGibibyte = object : InputStream() {
+            private var remaining = 1L shl 30
+            override fun read(): Int = if (remaining-- > 0) 0 else -1
+            override fun read(b: ByteArray, off: Int, len: Int): Int {
+                if (remaining <= 0) return -1
+                val count = minOf(len.toLong(), remaining).toInt()
+                b.fill(0, off, off + count)
+                remaining -= count
+                return count
+            }
+        }
+
+        // When / Then
+        val exception = assertThrows<ClamavException> { clamavClient.scan(oneGibibyte) }
+        then(exception.cause).isInstanceOf(StreamSizeLimitException::class.java)
     }
 
     class KGenericContainer(imageName: String) : GenericContainer<KGenericContainer>(imageName)

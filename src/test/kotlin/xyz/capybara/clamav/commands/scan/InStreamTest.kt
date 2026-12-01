@@ -4,10 +4,13 @@ import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatExceptionOfType
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.condition.DisabledOnOs
+import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
 import xyz.capybara.clamav.FakeClamd
 import xyz.capybara.clamav.InvalidOptionValueException
+import xyz.capybara.clamav.StreamSizeLimitException
 import xyz.capybara.clamav.commands.scan.result.ScanResult
 import java.io.ByteArrayInputStream
 import java.io.InputStream
@@ -88,6 +91,29 @@ class InStreamTest {
             val result = InStream(ByteArrayInputStream(ByteArray(10))).send(clamd.address)
 
             assertThat(result).isEqualTo(ScanResult.VirusFound(mapOf("stream" to listOf("Eicar-Signature"))))
+        }
+    }
+
+    @Test
+    fun `should report the daemon error when the stream exceeds its size limit`() {
+        // Given: the daemon answers with an error and closes the connection while the content still fits
+        // in the socket buffers, so the client finishes sending before reading the response
+        FakeClamd(maxStreamLength = 100).use { clamd ->
+            assertThatExceptionOfType(StreamSizeLimitException::class.java)
+                .isThrownBy { InStream(ByteArrayInputStream(ByteArray(1_000)), 64).send(clamd.address) }
+                .withMessageContaining(FakeClamd.SIZE_LIMIT_RESPONSE)
+        }
+    }
+
+    @Test
+    @DisabledOnOs(OS.WINDOWS, disabledReason = "Windows discards the received response when the connection is reset")
+    fun `should report the daemon error when the stream exceeds its size limit long before its end`() {
+        // Given: the daemon answers with an error and closes the connection while the client is still sending:
+        // the next writes fail, and the response sent before the reset is read afterwards
+        FakeClamd(maxStreamLength = 100).use { clamd ->
+            assertThatExceptionOfType(StreamSizeLimitException::class.java)
+                .isThrownBy { InStream(ByteArrayInputStream(ByteArray(20 * 1024 * 1024)), 64).send(clamd.address) }
+                .withMessageContaining(FakeClamd.SIZE_LIMIT_RESPONSE)
         }
     }
 
