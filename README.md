@@ -86,7 +86,9 @@ ScanResult scan(InputStream inputStream)
 ScanResult scan(InputStream inputStream, int chunkSize)
 ```
 
-Scans an `InputStream` and sends a response as soon as a virus has been found. The `chunkSize` can be used to control the size of the chunks sent to ClamAV. Defaults to `2048` bytes.
+Scans an `InputStream` and sends a response as soon as a virus has been found. The `chunkSize` can be used to control the size of the chunks sent to ClamAV. Defaults to `65536` bytes (64 KiB).
+
+The ClamAV daemon refuses streams larger than its `StreamMaxLength` setting: the scan then fails with a `ClamavException` caused by a `StreamSizeLimitException`. For large contents, the daemon closes the connection before the end of the stream: the `StreamSizeLimitException` is then only reported on Java 13 and higher, and not on Windows: older Java versions and Windows report a `CommunicationException`. Raise that limit in `clamd.conf` if you need to scan larger contents.
 
 ```java
 ScanResult scan(Path path)
@@ -168,6 +170,16 @@ String stats()
 ```
 
 Requests stats from the ClamAV daemon.
+
+### Java module system
+
+The jar declares the automatic module name `xyz.capybara.clamav`:
+
+```java
+module my.application {
+    requires xyz.capybara.clamav;
+}
+```
 
 ## Building from sources
 

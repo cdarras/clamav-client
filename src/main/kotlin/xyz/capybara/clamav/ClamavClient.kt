@@ -108,7 +108,7 @@ constructor(val server: InetSocketAddress,
      * Scans an `InputStream` and sends a response as soon as a virus has been found.
      *
      * @param inputStream inputStream to scan
-     * @param chunkSize chunk size in bytes to use when sending the data to ClamAV (default: 2048)
+     * @param chunkSize chunk size in bytes to use when sending the data to ClamAV (default: 64 KiB)
      * @return result of the scan
      * @throws ClamavException Exception holding the real cause of malfunction
      */

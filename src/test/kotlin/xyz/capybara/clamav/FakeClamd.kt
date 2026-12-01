@@ -15,8 +15,14 @@ import kotlin.concurrent.thread
  *
  * Each connection carries one command. The [respond] function returns the response to send back,
  * or `null` to simulate a hung daemon (no response until the client closes the connection).
+ *
+ * With a [maxStreamLength], an INSTREAM larger than this limit is answered like clamd does: the error is sent
+ * and the connection is closed without reading the rest of the stream.
  */
-class FakeClamd(private val respond: (Request) -> String? = { FakeClamd.defaultResponse(it) }) : AutoCloseable {
+class FakeClamd(
+    private val maxStreamLength: Long? = null,
+    private val respond: (Request) -> String? = { FakeClamd.defaultResponse(it) }
+) : AutoCloseable {
 
     class Request(val command: String, val chunks: List<ByteArray>) {
         val streamContent: ByteArray
@@ -68,9 +74,19 @@ class FakeClamd(private val respond: (Request) -> String? = { FakeClamd.defaultR
 
         val chunks = mutableListOf<ByteArray>()
         if (command == "INSTREAM") {
+            var streamLength = 0L
             while (true) {
                 val length = input.readInt()
                 if (length == 0) break
+                streamLength += length
+                if (maxStreamLength != null && streamLength > maxStreamLength) {
+                    requests += Request(command, chunks)
+                    socket.getOutputStream().apply {
+                        write("$SIZE_LIMIT_RESPONSE\u0000".toByteArray(StandardCharsets.UTF_8))
+                        flush()
+                    }
+                    return // closes the connection with unread data, as clamd does
+                }
                 chunks += ByteArray(length).also { input.readFully(it) }
             }
         }
@@ -94,6 +110,8 @@ class FakeClamd(private val respond: (Request) -> String? = { FakeClamd.defaultR
     override fun close() = serverSocket.close()
 
     companion object {
+        const val SIZE_LIMIT_RESPONSE = "INSTREAM size limit exceeded. ERROR"
+
         const val VERSION_COMMANDS_RESPONSE = "ClamAV 1.4.2/27000/Tue Dec  1 08:00:00 2026| COMMANDS: " +
                 "SCAN QUIT RELOAD PING CONTSCAN VERSIONCOMMANDS VERSION END SHUTDOWN MULTISCAN FILDES STATS " +
                 "IDSESSION INSTREAM DETSTATSCLEAR DETSTATS ALLMATCHSCAN"

@@ -65,8 +65,10 @@ internal abstract class Command<out T> {
 
     /** Reads the whole response: the ClamAV daemon closes the connection once the response has been sent. */
     @Throws(IOException::class)
-    protected fun readResponse(inputStream: InputStream): T {
-        val responseString = removeResponseTerminator(inputStream.readBytes().toString(StandardCharsets.UTF_8))
+    protected fun readResponse(inputStream: InputStream): T = processResponse(inputStream.readBytes())
+
+    protected fun processResponse(response: ByteArray): T {
+        val responseString = removeResponseTerminator(response.toString(StandardCharsets.UTF_8))
         if (responseString == "UNKNOWN COMMAND") {
             throw UnknownCommandException(commandString)
         }
