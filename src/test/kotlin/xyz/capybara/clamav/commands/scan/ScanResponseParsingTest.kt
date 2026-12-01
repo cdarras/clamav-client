@@ -18,7 +18,7 @@ class ScanResponseParsingTest {
         return FakeClamd { request ->
             if (request.command.substringBefore(' ') in scanCommands) response else FakeClamd.defaultResponse(request)
         }.use { clamd ->
-            clamd.clientBuilder().serverPlatform(Platform.UNIX).build().scan(Paths.get("/data"), continueScan)
+            clamd.clientBuilder().serverPlatform(Platform.UNIX).build().scanServerPath(Paths.get("/data"), continueScan)
         }
     }
 

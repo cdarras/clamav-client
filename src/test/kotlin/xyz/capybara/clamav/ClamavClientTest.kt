@@ -9,6 +9,7 @@ import xyz.capybara.clamav.commands.scan.result.ScanResult
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.SocketTimeoutException
+import java.nio.file.Files
 import java.nio.file.Paths
 import java.time.Duration
 
@@ -83,6 +84,40 @@ class ClamavClientTest {
             then(client.version()).startsWith("ClamAV")
             then(client.scan("content".byteInputStream())).isEqualTo(ScanResult.OK)
         }
+    }
+
+    @Test
+    fun `should scan local contents by sending them to the ClamAV daemon`() {
+        FakeClamd().use { clamd ->
+            val client = clamd.clientBuilder().build()
+            val localFile = Files.createTempFile("clamav-client", ".txt")
+            try {
+                Files.write(localFile, "file content".toByteArray())
+
+                then(client.scan(localFile)).isEqualTo(ScanResult.OK)
+                then(client.scan("bytes content".toByteArray())).isEqualTo(ScanResult.OK)
+            } finally {
+                Files.delete(localFile)
+            }
+
+            then(clamd.requests.filter { it.command == "INSTREAM" }.map { String(it.streamContent) })
+                .containsExactly("file content", "bytes content")
+        }
+    }
+
+    @Test
+    fun `should send server-side paths to the ClamAV daemon`() {
+        FakeClamd { if (it.command.contains(' ')) "${it.command.substringAfter(' ')}: OK" else FakeClamd.defaultResponse(it) }
+            .use { clamd ->
+                val client = clamd.clientBuilder().serverPlatform(Platform.UNIX).build()
+
+                client.scanServerPath(Paths.get("/data/a"))
+                client.scanServerPath("/data/b", continueScan = true)
+                client.parallelScanServerPath("/data/c")
+
+                then(clamd.requests.map { it.command }.filter { it.contains(' ') })
+                    .containsExactly("SCAN /data/a", "CONTSCAN /data/b", "MULTISCAN /data/c")
+            }
     }
 
     @Test

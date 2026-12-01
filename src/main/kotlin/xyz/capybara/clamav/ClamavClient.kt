@@ -10,6 +10,7 @@ import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.net.InetSocketAddress
+import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
 import javax.net.SocketFactory
@@ -112,28 +113,75 @@ class ClamavClient private constructor(builder: Builder) {
     fun scan(inputStream: InputStream): ScanResult = sendCommand(InStream(inputStream, chunkSize))
 
     /**
-     * Scans a file/directory on the filesystem of the ClamAV daemon and may continue the scan to the end
-     * even if a virus has been found, depending on the `continueScan` argument.
+     * Scans a content, sent to the daemon in chunks of [chunkSize] bytes.
      *
-     * @param path         absolute path to the file/directory on the filesystem of the ClamAV daemon
-     * @param continueScan continue the scan to the end even if a virus has been found
+     * @param content content to scan
      * @return result of the scan
+     * @throws StreamSizeLimitException if the content is larger than the `StreamMaxLength` of the daemon
      * @throws ClamavException if the scan fails
      */
     @Throws(ClamavException::class)
-    @JvmOverloads fun scan(path: Path, continueScan: Boolean = false): ScanResult =
-        sendCommand(if (continueScan) ContScan(serverPlatform.toServerPath(path)) else Scan(serverPlatform.toServerPath(path)))
+    fun scan(content: ByteArray): ScanResult = scan(content.inputStream())
 
     /**
-     * Scans a file/directory on the filesystem of the ClamAV daemon with several threads,
-     * and continues the scan to the end even if a virus has been found.
+     * Scans a **local** file: its content is read by this client and sent to the daemon.
+     * To scan a file located on the filesystem of the daemon, use [scanServerPath].
      *
-     * @param path absolute path to the file/directory on the filesystem of the ClamAV daemon
+     * @param file local file to scan
+     * @return result of the scan
+     * @throws IOException if the file cannot be read
+     * @throws StreamSizeLimitException if the file is larger than the `StreamMaxLength` of the daemon
+     * @throws ClamavException if the scan fails
+     */
+    @Throws(IOException::class, ClamavException::class)
+    fun scan(file: Path): ScanResult = Files.newInputStream(file).use { scan(it) }
+
+    /**
+     * Scans a file/directory located **on the filesystem of the ClamAV daemon**, which reads it directly.
+     * The path is converted with the [serverPlatform] separator.
+     *
+     * @param path         absolute path of the file/directory on the filesystem of the ClamAV daemon
+     * @param continueScan `false` (default): stop at the first virus found; `true`: scan the whole directory
      * @return result of the scan
      * @throws ClamavException if the scan fails
      */
     @Throws(ClamavException::class)
-    fun parallelScan(path: Path): ScanResult = sendCommand(MultiScan(serverPlatform.toServerPath(path)))
+    @JvmOverloads fun scanServerPath(path: Path, continueScan: Boolean = false): ScanResult =
+        scanServerPath(serverPlatform.toServerPath(path), continueScan)
+
+    /**
+     * Scans a file/directory located **on the filesystem of the ClamAV daemon**, which reads it directly.
+     *
+     * @param path         absolute path of the file/directory on the filesystem of the ClamAV daemon, sent as is
+     * @param continueScan `false` (default): stop at the first virus found; `true`: scan the whole directory
+     * @return result of the scan
+     * @throws ClamavException if the scan fails
+     */
+    @Throws(ClamavException::class)
+    @JvmOverloads fun scanServerPath(path: String, continueScan: Boolean = false): ScanResult =
+        sendCommand(if (continueScan) ContScan(path) else Scan(path))
+
+    /**
+     * Scans a file/directory located **on the filesystem of the ClamAV daemon** with several threads, and continues
+     * to the end even if a virus has been found. The path is converted with the [serverPlatform] separator.
+     *
+     * @param path absolute path of the file/directory on the filesystem of the ClamAV daemon
+     * @return result of the scan
+     * @throws ClamavException if the scan fails
+     */
+    @Throws(ClamavException::class)
+    fun parallelScanServerPath(path: Path): ScanResult = parallelScanServerPath(serverPlatform.toServerPath(path))
+
+    /**
+     * Scans a file/directory located **on the filesystem of the ClamAV daemon** with several threads, and continues
+     * to the end even if a virus has been found.
+     *
+     * @param path absolute path of the file/directory on the filesystem of the ClamAV daemon, sent as is
+     * @return result of the scan
+     * @throws ClamavException if the scan fails
+     */
+    @Throws(ClamavException::class)
+    fun parallelScanServerPath(path: String): ScanResult = sendCommand(MultiScan(path))
 
     /**
      * Tries to connect to the ClamAV daemon.

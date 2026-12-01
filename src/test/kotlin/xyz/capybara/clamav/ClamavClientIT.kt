@@ -144,7 +144,7 @@ class ClamavClientIT {
     @Test
     fun `should detect a virus (EICAR test file) in a file copied to a ClamAV server`() {
         val virusFound = assertDoesNotThrow {
-            clamavClient.scan(SERVER_EICAR_PATH)
+            clamavClient.scanServerPath(SERVER_EICAR_PATH)
         }
 
         // Then
@@ -157,7 +157,7 @@ class ClamavClientIT {
     @Test
     fun `should detect no viruses in a safe file copied to a ClamAV server`() {
         val virusFound = assertDoesNotThrow {
-            clamavClient.scan(SERVER_SAFE_FILE_PATH)
+            clamavClient.scanServerPath(SERVER_SAFE_FILE_PATH)
         }
         // Then
         then(virusFound).isExactlyInstanceOf(ScanResult.OK::class.java)
@@ -166,7 +166,7 @@ class ClamavClientIT {
     @Test
     fun `should detect the first found virus (EICAR test file) in a directory copied to a ClamAV server`() {
         val virusFound = assertDoesNotThrow {
-            clamavClient.scan(SERVER_TMP_PATH)
+            clamavClient.scanServerPath(SERVER_TMP_PATH)
         }
 
         // Then
@@ -183,7 +183,7 @@ class ClamavClientIT {
     @Test
     fun `should detect all viruses (EICAR test files) in a directory copied to a ClamAV server`() {
         val virusFound = assertDoesNotThrow {
-            clamavClient.scan(SERVER_TMP_PATH, continueScan = true)
+            clamavClient.scanServerPath(SERVER_TMP_PATH, continueScan = true)
         }
 
         // Then
@@ -201,7 +201,7 @@ class ClamavClientIT {
     @Test
     fun `should detect all viruses (EICAR test files) in a directory copied to a ClamAV server (parallel scan)`() {
         val virusFound = assertDoesNotThrow {
-            clamavClient.parallelScan(SERVER_TMP_PATH)
+            clamavClient.parallelScanServerPath(SERVER_TMP_PATH)
         }
 
         // Then
