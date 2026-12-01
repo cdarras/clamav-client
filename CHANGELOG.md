@@ -6,7 +6,9 @@
 
 - `StreamSizeLimitException` (a `ScanFailureException`) when a stream exceeds the `StreamMaxLength` limit of the
   daemon. When the daemon closes the connection before the end of the stream, its response is now read instead of
-  reporting a communication error (except on Windows, which discards the response when the connection is reset).
+  reporting a communication error. This needs Java 13+ (the socket implementation of older versions cannot read
+  the response after a reset connection) and does not work on Windows, which discards the response: in these
+  cases, large streams still fail with a `CommunicationException`, as before.
 - Automatic module name `xyz.capybara.clamav` for the Java module system.
 - Default chunk size for stream scanning raised from 2 KiB to 64 KiB.
 

@@ -3,6 +3,8 @@ package xyz.capybara.clamav
 import org.assertj.core.api.BDDAssertions.then
 import org.assertj.core.data.MapEntry.entry
 import org.junit.jupiter.api.*
+import org.junit.jupiter.api.condition.EnabledForJreRange
+import org.junit.jupiter.api.condition.JRE
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
 import org.testcontainers.containers.BindMode
@@ -225,6 +227,8 @@ class ClamavClientIT {
     }
 
     @Test
+    // Reading the response after a reset connection needs the socket implementation of Java 13+ (JEP 353)
+    @EnabledForJreRange(min = JRE.JAVA_13)
     fun `should report that a stream exceeds the size limit of a ClamAV server`() {
         // Given: 1 GiB of zeros, generated on the fly, far above the default StreamMaxLength of clamd
         val oneGibibyte = object : InputStream() {

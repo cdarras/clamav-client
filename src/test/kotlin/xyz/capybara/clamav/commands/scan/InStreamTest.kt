@@ -5,6 +5,8 @@ import org.assertj.core.api.Assertions.assertThatExceptionOfType
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.condition.DisabledOnOs
+import org.junit.jupiter.api.condition.EnabledForJreRange
+import org.junit.jupiter.api.condition.JRE
 import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
@@ -95,6 +97,8 @@ class InStreamTest {
     }
 
     @Test
+    // Reading the response after a reset connection needs the socket implementation of Java 13+ (JEP 353)
+    @EnabledForJreRange(min = JRE.JAVA_13)
     fun `should report the daemon error when the stream exceeds its size limit`() {
         // Given: the daemon answers with an error and closes the connection while the content still fits
         // in the socket buffers, so the client finishes sending before reading the response
@@ -106,6 +110,7 @@ class InStreamTest {
     }
 
     @Test
+    @EnabledForJreRange(min = JRE.JAVA_13)
     @DisabledOnOs(OS.WINDOWS, disabledReason = "Windows discards the received response when the connection is reset")
     fun `should report the daemon error when the stream exceeds its size limit long before its end`() {
         // Given: the daemon answers with an error and closes the connection while the client is still sending:
