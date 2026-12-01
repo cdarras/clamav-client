@@ -1,17 +1,16 @@
 package xyz.capybara.clamav.commands.scan
 
+import xyz.capybara.clamav.connection.Connection
+import xyz.capybara.clamav.connection.Connector
 import xyz.capybara.clamav.toClamavException
 import xyz.capybara.clamav.commands.scan.result.ScanResult
-import xyz.capybara.clamav.commands.withConnection
 import java.io.BufferedOutputStream
 import java.io.DataOutputStream
 import java.io.IOException
 import java.io.InputStream
-import java.net.InetSocketAddress
-import java.net.Socket
+import java.time.Duration
 
-internal class InStream(private val inputStream: InputStream,
-                        chunkSize : Int = DEFAULT_CHUNK_SIZE) : ScanCommand() {
+internal class InStream(private val inputStream: InputStream, chunkSize: Int) : ScanCommand() {
 
     override val commandString
         get() = "INSTREAM"
@@ -21,18 +20,18 @@ internal class InStream(private val inputStream: InputStream,
 
     private val chunkSize = chunkSize.also { require(it > 0) { "chunkSize must be greater than 0: $it" } }
 
-    override fun send(server: InetSocketAddress, timeoutMillis: Int): ScanResult {
+    override fun send(connector: Connector, connectTimeout: Duration): ScanResult {
         try {
-            return withConnection(server, timeoutMillis) { socket ->
+            return connector.connect(connectTimeout).use { connection ->
                 try {
-                    sendStream(socket)
+                    sendStream(connection)
                 } catch (writeFailure: IOException) {
                     // The daemon may have stopped reading and closed the connection after sending an error,
                     // e.g. "INSTREAM size limit exceeded. ERROR": report that error rather than the broken connection
-                    val response = readResponseAfterWriteFailure(socket) ?: throw writeFailure
-                    return@withConnection processResponse(response)
+                    val response = readResponseAfterWriteFailure(connection) ?: throw writeFailure
+                    return@use processResponse(response)
                 }
-                readResponse(socket.getInputStream())
+                readResponse(connection.input)
             }
         } catch (e: IOException) {
             throw e.toClamavException()
@@ -40,10 +39,9 @@ internal class InStream(private val inputStream: InputStream,
     }
 
     @Throws(IOException::class)
-    private fun sendStream(socket: Socket) {
+    private fun sendStream(connection: Connection) {
         // DataOutputStream writes integers in big-endian order (== network byte order)
-        // and, unlike SocketChannel.write(), always writes the whole content
-        val output = DataOutputStream(BufferedOutputStream(socket.getOutputStream(), chunkSize + 4))
+        val output = DataOutputStream(BufferedOutputStream(connection.output, chunkSize + 4))
         output.write(rawCommand)
 
         val data = ByteArray(chunkSize)
@@ -62,17 +60,16 @@ internal class InStream(private val inputStream: InputStream,
     }
 
     /**
-     * Best effort: depending on the platform, the response may be lost when the daemon resets the connection.
+     * Best effort: the response is lost when the platform discards received data on a reset connection (Windows).
      */
-    private fun readResponseAfterWriteFailure(socket: Socket): ByteArray? = try {
-        socket.soTimeout = AFTER_WRITE_FAILURE_READ_TIMEOUT_MILLIS
-        socket.getInputStream().readBytes().takeIf { it.isNotEmpty() }
+    private fun readResponseAfterWriteFailure(connection: Connection): ByteArray? = try {
+        connection.setReadTimeout(AFTER_WRITE_FAILURE_READ_TIMEOUT)
+        connection.input.readBytes().takeIf { it.isNotEmpty() }
     } catch (e: IOException) {
         null
     }
 
     companion object {
-        const val DEFAULT_CHUNK_SIZE = 64 * 1024
-        private const val AFTER_WRITE_FAILURE_READ_TIMEOUT_MILLIS = 2000
+        private val AFTER_WRITE_FAILURE_READ_TIMEOUT: Duration = Duration.ofSeconds(2)
     }
 }

@@ -1,5 +1,6 @@
 package xyz.capybara.clamav
 
+import xyz.capybara.clamav.commands.Command
 import java.io.DataInputStream
 import java.io.IOException
 import java.net.InetAddress
@@ -7,8 +8,12 @@ import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.nio.charset.StandardCharsets
+import java.time.Duration
 import java.util.concurrent.CopyOnWriteArrayList
+import javax.net.SocketFactory
 import kotlin.concurrent.thread
+import xyz.capybara.clamav.connection.Connector
+import xyz.capybara.clamav.connection.TcpConnector
 
 /**
  * Minimal fake ClamAV daemon listening on the loopback interface, for unit tests.
@@ -38,6 +43,12 @@ class FakeClamd(
         get() = InetSocketAddress(InetAddress.getLoopbackAddress(), port)
 
     val requests: MutableList<Request> = CopyOnWriteArrayList()
+
+    /** Builder of a client connected to this fake daemon. */
+    fun clientBuilder(): ClamavClient.Builder = ClamavClient.builder().address(address)
+
+    internal val connector: Connector
+        get() = TcpConnector(address.hostString, port, Duration.ZERO, SocketFactory.getDefault())
 
     init {
         thread(isDaemon = true, name = "fake-clamd-acceptor") {
@@ -125,3 +136,6 @@ class FakeClamd(
         }
     }
 }
+
+/** Sends a command to the fake daemon through a real TCP connection. */
+internal fun <T> Command<T>.sendTo(clamd: FakeClamd): T = send(clamd.connector, ClamavClient.DEFAULT_CONNECT_TIMEOUT)

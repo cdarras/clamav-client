@@ -3,35 +3,12 @@ package xyz.capybara.clamav.commands
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
 import xyz.capybara.clamav.UnsupportedCommandException
+import xyz.capybara.clamav.connection.Connector
 import xyz.capybara.clamav.toClamavException
 import java.io.IOException
 import java.io.InputStream
-import java.net.InetSocketAddress
-import java.net.Socket
 import java.nio.charset.StandardCharsets
-
-/** No timeout: connect and read block indefinitely (behavior of versions <= 2.1.2). */
-internal const val NO_TIMEOUT = 0
-
-/**
- * Opens a new connection to [server] and passes the connected socket to [block].
- *
- * - The host name of [server] is resolved again on every connection, so that a ClamAV daemon whose IP address
- *   changes (container restart, failover...) is reached without having to recreate the client.
- * - [timeoutMillis] bounds both the connection and every read on the socket. [NO_TIMEOUT] means no timeout.
- *
- * A plain blocking [Socket] is used on purpose: `SocketChannel.read()` ignores `SO_TIMEOUT` and
- * `SocketChannel.write()` may write only part of a buffer, whereas the socket streams honor the timeout
- * and always write the whole content.
- */
-internal fun <R> withConnection(server: InetSocketAddress, timeoutMillis: Int, block: (Socket) -> R): R {
-    val address = InetSocketAddress(server.hostString, server.port)
-    return Socket().use { socket ->
-        socket.soTimeout = timeoutMillis
-        socket.connect(address, timeoutMillis)
-        block(socket)
-    }
-}
+import java.time.Duration
 
 internal abstract class Command<out T> {
     abstract val commandString: String
@@ -48,14 +25,17 @@ internal abstract class Command<out T> {
             return "${format.prefix}$commandString$argument${format.terminator}".toByteArray(StandardCharsets.UTF_8)
         }
 
-    open fun send(server: InetSocketAddress, timeoutMillis: Int = NO_TIMEOUT): T {
+    /**
+     * Sends the command on a new connection opened by [connector] and returns the parsed response.
+     */
+    open fun send(connector: Connector, connectTimeout: Duration): T {
         try {
-            return withConnection(server, timeoutMillis) { socket ->
-                socket.getOutputStream().apply {
+            return connector.connect(connectTimeout).use { connection ->
+                connection.output.apply {
                     write(rawCommand)
                     flush()
                 }
-                readResponse(socket.getInputStream())
+                readResponse(connection.input)
             }
         } catch (e: IOException) {
             throw e.toClamavException()

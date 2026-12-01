@@ -59,7 +59,7 @@ class ClamavClientIT {
         fun initClamavClient() {
             val clamavServerHost = clamavContainer.host
             val clamavServerPort = clamavContainer.getMappedPort(ClamavClient.DEFAULT_SERVER_PORT)
-            clamavClient = ClamavClient(clamavServerHost, clamavServerPort)
+            clamavClient = ClamavClient.builder().host(clamavServerHost).port(clamavServerPort).build()
         }
 
         private lateinit var clamavClient: ClamavClient
@@ -223,7 +223,8 @@ class ClamavClientIT {
         val eicar = javaClass.getResource("/$LOCAL_EICAR_PATH").readBytes()
 
         val virusFound = assertDoesNotThrow {
-            clamavClient.scan(eicar.inputStream(), chunkSize)
+            ClamavClient.builder().host(clamavClient.host).port(clamavClient.port).chunkSize(chunkSize).build()
+                .scan(eicar.inputStream())
         }
 
         // Then: the daemon reassembles the stream before scanning it

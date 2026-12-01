@@ -3,7 +3,6 @@ package xyz.capybara.clamav.commands.scan
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatExceptionOfType
 import org.junit.jupiter.api.Test
-import xyz.capybara.clamav.ClamavClient
 import xyz.capybara.clamav.ClamavException
 import xyz.capybara.clamav.FakeClamd
 import xyz.capybara.clamav.Platform
@@ -19,7 +18,7 @@ class ScanResponseParsingTest {
         return FakeClamd { request ->
             if (request.command.substringBefore(' ') in scanCommands) response else FakeClamd.defaultResponse(request)
         }.use { clamd ->
-            ClamavClient(clamd.address, Platform.UNIX).scan(Paths.get("/data"), continueScan)
+            clamd.clientBuilder().serverPlatform(Platform.UNIX).build().scan(Paths.get("/data"), continueScan)
         }
     }
 
