@@ -172,7 +172,11 @@ class ClamavClientIT {
         // Then
         then(virusFound).isExactlyInstanceOf(ScanResult.VirusFound::class.java)
         with(virusFound as ScanResult.VirusFound) {
-            then(this.foundViruses).containsOnly(entry(SERVER_EICAR_PATH.pathString, listOf(EICAR_SIGNATURE)))
+            // SCAN stops at the first infected file, and the order in which clamd walks the directory is not
+            // guaranteed: either copy of the EICAR test file may be reported, but only one of them
+            then(this.foundViruses).hasSize(1)
+            then(this.foundViruses.keys.single()).isIn(SERVER_EICAR_PATH.pathString, SERVER_EICAR_COPY_PATH.pathString)
+            then(this.foundViruses.values.single()).containsExactly(EICAR_SIGNATURE)
         }
     }
 
