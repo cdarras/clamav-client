@@ -17,7 +17,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        java: [ '8', '17', '21' ]
+        java: [ '8', '17', '21', '25' ]
 
     name: build (JDK ${{ matrix.java }})
 
