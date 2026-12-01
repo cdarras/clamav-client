@@ -12,12 +12,21 @@ import java.io.IOException
 import java.io.InputStream
 import java.net.InetSocketAddress
 import java.nio.file.Path
+import java.time.Duration
 
 /**
- * Kotlin ClamAV client
+ * Kotlin ClamAV client. Create it with [builder]:
+ *
+ * ```java
+ * ClamavClient client = ClamavClient.builder()
+ *     .host("clamav").port(3310)
+ *     .timeout(Duration.ofMinutes(5))
+ *     .build();
+ * ```
  *
  * @constructor
  * Creates a ClamavClient which will connect to the ClamAV daemon on the given socket address running on the given platform.
+ * Deprecated: use [builder], the constructors are removed in 3.0.0.
  *
  * @property server         Server socket address (IP address and port or hostname and port)
  * @property serverPlatform Server platform (determines the file path separator to use when launching a file/directory scan on the server filesystem)
@@ -26,6 +35,8 @@ import java.nio.file.Path
  *                          for the ClamAV daemon to scan your largest files.
  */
 open class ClamavClient
+@Deprecated("Use ClamavClient.builder(): the constructors are removed in 3.0.0",
+    ReplaceWith("ClamavClient.builder().address(server).serverPlatform(serverPlatform).timeout(Duration.ofMillis(timeoutMillis.toLong())).build()", "java.time.Duration"))
 @JvmOverloads
 constructor(val server: InetSocketAddress,
             val serverPlatform: Platform = DEFAULT_SERVER_PLATFORM,
@@ -44,6 +55,8 @@ constructor(val server: InetSocketAddress,
      * @param serverHostname Server hostname
      * @param serverPlatform Server platform (determines the file path separator to use when launching a file/directory scan on the server filesystem)
      */
+    @Deprecated("Use ClamavClient.builder(): the constructors are removed in 3.0.0",
+        ReplaceWith("ClamavClient.builder().host(serverHostname).serverPlatform(serverPlatform).build()"))
     constructor(serverHostname: String, serverPlatform: Platform) : this(serverHostname, DEFAULT_SERVER_PORT, serverPlatform)
 
     /**
@@ -54,10 +67,16 @@ constructor(val server: InetSocketAddress,
      * @param serverPlatform Server platform (determines the file path separator to use when launching a file/directory scan on the server filesystem)
      * @param timeoutMillis  Timeout in milliseconds applied to the connection and to every read (`0`: no timeout)
      */
+    @Deprecated("Use ClamavClient.builder(): the constructors are removed in 3.0.0",
+        ReplaceWith("ClamavClient.builder().host(serverHostname).port(serverPort).serverPlatform(serverPlatform).timeout(Duration.ofMillis(timeoutMillis.toLong())).build()", "java.time.Duration"))
     @JvmOverloads constructor(serverHostname: String,
                               serverPort: Int = DEFAULT_SERVER_PORT,
                               serverPlatform: Platform = DEFAULT_SERVER_PLATFORM,
                               timeoutMillis: Int = DEFAULT_TIMEOUT_MILLIS) : this(InetSocketAddress(serverHostname, serverPort), serverPlatform, timeoutMillis)
+
+    /** Size in bytes of the chunks used by [scan] when no chunk size is given (default: 64 KiB). */
+    var chunkSize: Int = InStream.DEFAULT_CHUNK_SIZE
+        private set
 
     private val availableCommands: Collection<String> by lazy { VersionCommands.send(server, timeoutMillis) }
 
@@ -108,12 +127,12 @@ constructor(val server: InetSocketAddress,
      * Scans an `InputStream` and sends a response as soon as a virus has been found.
      *
      * @param inputStream inputStream to scan
-     * @param chunkSize chunk size in bytes to use when sending the data to ClamAV (default: 64 KiB)
+     * @param chunkSize chunk size in bytes to use when sending the data to ClamAV (default: the [chunkSize] of the client)
      * @return result of the scan
      * @throws ClamavException Exception holding the real cause of malfunction
      */
     @Throws(ClamavException::class)
-    @JvmOverloads fun scan(inputStream: InputStream, chunkSize: Int = InStream.DEFAULT_CHUNK_SIZE): ScanResult = sendCommand(InStream(inputStream, chunkSize))
+    @JvmOverloads fun scan(inputStream: InputStream, chunkSize: Int = this.chunkSize): ScanResult = sendCommand(InStream(inputStream, chunkSize))
 
     /**
      * Scans a file/directory on the filesystem of the ClamAV daemon and may continue the scan to the end
@@ -167,7 +186,71 @@ constructor(val server: InetSocketAddress,
         }
     }
 
+    /**
+     * Builder of [ClamavClient]. Every setting has a default value: `ClamavClient.builder().build()` connects
+     * to `localhost:3310`.
+     *
+     * The constructors are removed in 3.0.0, whose builder has the same methods except [timeout],
+     * replaced by separate `connectTimeout` and `readTimeout` settings.
+     */
+    class Builder internal constructor() {
+        private var host: String = "localhost"
+        private var port: Int = DEFAULT_SERVER_PORT
+        private var serverPlatform: Platform = DEFAULT_SERVER_PLATFORM
+        private var timeout: Duration = Duration.ZERO
+        private var chunkSize: Int = InStream.DEFAULT_CHUNK_SIZE
+
+        /** Host name or IP address of the daemon (default: `localhost`). Resolved again on every connection. */
+        fun host(host: String) = apply {
+            require(host.isNotBlank()) { "host must not be blank" }
+            this.host = host
+        }
+
+        /** TCP port of the daemon (default: [DEFAULT_SERVER_PORT]). */
+        fun port(port: Int) = apply {
+            require(port in 1..65535) { "port must be between 1 and 65535: $port" }
+            this.port = port
+        }
+
+        /** Host and port of the daemon. */
+        fun address(address: InetSocketAddress) = host(address.hostString).port(address.port)
+
+        /**
+         * Platform of the daemon, which determines the path separator of server-side paths
+         * (default: [Platform.JVM_PLATFORM], the platform of this JVM).
+         */
+        fun serverPlatform(serverPlatform: Platform) = apply { this.serverPlatform = serverPlatform }
+
+        /**
+         * Timeout applied to the connection and to every read of every command (default: no timeout).
+         * It must be long enough for the daemon to scan the largest contents. [Duration.ZERO]: no timeout.
+         * In 3.0.0, it is replaced by separate `connectTimeout` and `readTimeout` settings.
+         */
+        fun timeout(timeout: Duration) = apply {
+            require(!timeout.isNegative) { "timeout must not be negative: $timeout" }
+            require(timeout.toMillis() <= Int.MAX_VALUE) { "timeout must not exceed ${Int.MAX_VALUE} ms: $timeout" }
+            this.timeout = timeout
+        }
+
+        /** Size in bytes of the chunks used to send contents to scan (default: 64 KiB). */
+        fun chunkSize(chunkSize: Int) = apply {
+            require(chunkSize > 0) { "chunkSize must be greater than 0: $chunkSize" }
+            this.chunkSize = chunkSize
+        }
+
+        @Suppress("DEPRECATION")
+        fun build(): ClamavClient {
+            // a timeout shorter than 1 ms would mean "no timeout" for the socket API
+            val timeoutMillis = if (timeout.isZero) 0 else timeout.toMillis().coerceAtLeast(1).toInt()
+            return ClamavClient(InetSocketAddress.createUnresolved(host, port), serverPlatform, timeoutMillis)
+                .also { it.chunkSize = chunkSize }
+        }
+    }
+
     companion object {
+        @JvmStatic
+        fun builder(): Builder = Builder()
+
         const val DEFAULT_SERVER_PORT = 3310
         /** Default timeout: none, i.e. the behavior of versions <= 2.1.2. */
         const val DEFAULT_TIMEOUT_MILLIS = 0

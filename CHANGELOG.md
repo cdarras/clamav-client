@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.4.0
+
+### Features
+
+- `ClamavClient.builder()`: host, port or address, server platform, timeout and chunk size (#44). The chunk size set
+  on the builder is used by `scan(InputStream)` when no chunk size is given.
+- The constructors of `ClamavClient` are deprecated: they are removed in 3.0.0. The builder of 3.0.0 has the same
+  methods, except `timeout`, replaced by separate `connectTimeout` and `readTimeout` settings.
+
 ## 2.3.0
 
 ### Features
