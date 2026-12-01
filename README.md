@@ -5,7 +5,7 @@ A simple yet efficient Java client library for the [ClamAV antivirus](https://ww
 
 ## Pre-requisites
 
-This library requires a JDK version 8.
+This library requires a JDK version 8 or higher.
 
 ## Installing
 
@@ -16,7 +16,7 @@ Add this dependency to the `<dependencies>` section of your `pom.xml` file:
 <dependency>
     <groupId>xyz.capybara</groupId>
     <artifactId>clamav-client</artifactId>
-    <version>2.1.3</version>
+    <version>2.2.0</version>
 </dependency>
 ```
 
@@ -24,7 +24,7 @@ Add this dependency to the `<dependencies>` section of your `pom.xml` file:
 Add this dependency to the `dependencies` section of your `build.gradle` file:
 
 ```gradle
-compile 'xyz.capybara:clamav-client:2.1.3'
+implementation 'xyz.capybara:clamav-client:2.2.0'
 ```
 
 ### Manually
@@ -59,15 +59,34 @@ ClamavClient client = new ClamavClient("localhost", 3311, Platform.UNIX);
 
 By default, the chosen file separator will be the one of the platform your Java application is running on.
 
+### Timeout
+
+By default, the client waits indefinitely for the ClamAV daemon. To avoid blocking a thread forever when the daemon
+hangs or the network silently drops the connection, set a timeout in milliseconds. It bounds the connection and every
+read of every command:
+
+```java
+ClamavClient client = new ClamavClient("localhost", 3310, Platform.JVM_PLATFORM, 30_000);
+
+// Or with a socket address:
+ClamavClient client = new ClamavClient(new InetSocketAddress("localhost", 3310), Platform.JVM_PLATFORM, 30_000);
+```
+
+Choose a value long enough for the daemon to scan your largest files: a scan which takes longer fails with a `ClamavException`.
+
+The host name of the daemon is resolved on every connection, so the client keeps working when the IP address
+of the daemon changes (for example when its container is restarted).
+
 ### Commands
 
 #### Scan commands
 
 ```java
-ScanResult scan(InputStream inputStream, Integer chunkSize)
+ScanResult scan(InputStream inputStream)
+ScanResult scan(InputStream inputStream, int chunkSize)
 ```
 
-Scans an `InputStream` and sends a response as soon as a virus has been found. The `chunkSize` can be used to control the size of the chunk sent to ClamAV. Defaults to `2048` bytes
+Scans an `InputStream` and sends a response as soon as a virus has been found. The `chunkSize` can be used to control the size of the chunks sent to ClamAV. Defaults to `2048` bytes.
 
 ```java
 ScanResult scan(Path path)
@@ -160,6 +179,20 @@ mvn clean package
 ```
 
 If the build is successful, the jar file of the library will be found into the `target` directory.
+
+The integration tests (`mvn verify`) start a ClamAV daemon in a container: they require Docker.
+
+## Releasing
+
+Releases are published to Maven Central by the `release` GitHub workflow when a `clamav-client-X.Y.Z` tag is pushed:
+
+```shell
+mvn release:prepare
+```
+
+This sets the release version, tags it, sets the next development version and pushes everything.
+The workflow needs the following repository secrets: `CENTRAL_USERNAME` and `CENTRAL_TOKEN` (a user token of the
+[Central Portal](https://central.sonatype.com/)), `GPG_PRIVATE_KEY` (armored private key) and `GPG_PASSPHRASE`.
 
 ## Contributing
 

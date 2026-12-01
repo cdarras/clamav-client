@@ -1,84 +1,100 @@
 package xyz.capybara.clamav.commands.scan
 
-import io.mockk.every
-import io.mockk.mockk
-import io.mockk.mockkStatic
-import io.mockk.unmockkStatic
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatExceptionOfType
 import org.junit.jupiter.api.AfterEach
-import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
+import xyz.capybara.clamav.FakeClamd
 import xyz.capybara.clamav.InvalidOptionValueException
+import xyz.capybara.clamav.commands.scan.result.ScanResult
+import java.io.ByteArrayInputStream
 import java.io.InputStream
-import java.net.SocketAddress
-import java.nio.ByteBuffer
-import java.nio.channels.SocketChannel
+import kotlin.random.Random
 
 class InStreamTest {
 
-    @BeforeEach
-    fun setUp() {
-        mockkStatic(SocketChannel::class)
-    }
+    private val fakeClamd = FakeClamd()
 
     @AfterEach
-    fun tearDown() {
-        unmockkStatic(SocketChannel::class)
-    }
+    fun tearDown() = fakeClamd.close()
 
     @ParameterizedTest
-    @ValueSource(ints = [1, 10000])
-    fun `should use the configured chunkSize when sending the request to ClamAV`(chunkSize: Int) {
-        //given
-        val inputStream = mockk<InputStream>()
-        val command = InStream(inputStream, chunkSize)
+    @ValueSource(ints = [1, 7, 4096, 10000])
+    fun `should send the stream in chunks of the configured size`(chunkSize: Int) {
+        // Given
+        val content = Random(42).nextBytes(10_000)
 
-        val bufferWrites = prepareMocks(inputStream)
+        // When
+        val result = InStream(ByteArrayInputStream(content), chunkSize).send(fakeClamd.address)
 
-        //when
-        runCatching { command.send(mockk()) } //don't care about the exceptions
-
-        //then
-        //1 write is the command, 2 write is the chunk size, 3rd write is the chunk
-        assertThat(bufferWrites[2].array().size).isEqualTo(chunkSize)
+        // Then
+        assertThat(result).isEqualTo(ScanResult.OK)
+        val request = fakeClamd.requests.single()
+        assertThat(request.command).isEqualTo("INSTREAM")
+        assertThat(request.chunks.dropLast(1)).allSatisfy { assertThat(it).hasSize(chunkSize) }
+        assertThat(request.chunks.last().size).isEqualTo(10_000 - (request.chunks.size - 1) * chunkSize)
+        assertThat(request.streamContent).isEqualTo(content)
     }
 
     @Test
     fun `should use the default chunkSize when chunkSize is not configured`() {
-        //given
-        val inputStream = mockk<InputStream>()
-        val command = InStream(inputStream)
+        // Given
+        val content = ByteArray(InStream.DEFAULT_CHUNK_SIZE * 2 + 1)
 
-        val bufferWrites = prepareMocks(inputStream)
+        // When
+        InStream(ByteArrayInputStream(content)).send(fakeClamd.address)
 
-        //when
-        runCatching { command.send(mockk()) } //don't care about the exceptions
+        // Then
+        assertThat(fakeClamd.requests.single().chunks.map { it.size })
+            .containsExactly(InStream.DEFAULT_CHUNK_SIZE, InStream.DEFAULT_CHUNK_SIZE, 1)
+    }
 
-        //then
-        //1 write is the command, 2 write is the chunk size, 3rd write is the chunk
-        assertThat(bufferWrites[2].array().size).isEqualTo(InStream.DEFAULT_CHUNK_SIZE)
+    @Test
+    fun `should send the whole content of a large stream without corrupting the protocol framing`() {
+        // Given: large enough to fill the socket buffers many times (regression test for partial writes)
+        val content = Random(7).nextBytes(20 * 1024 * 1024)
+
+        // When
+        val result = InStream(ByteArrayInputStream(content), 64 * 1024).send(fakeClamd.address)
+
+        // Then
+        assertThat(result).isEqualTo(ScanResult.OK)
+        assertThat(fakeClamd.requests.single().streamContent).isEqualTo(content)
+    }
+
+    @Test
+    fun `should skip empty reads of the input stream`() {
+        // Given: an input stream returning 0 bytes before returning data
+        val content = byteArrayOf(1, 2, 3)
+        val inputStream = object : InputStream() {
+            private var calls = 0
+            private val delegate = ByteArrayInputStream(content)
+            override fun read(): Int = delegate.read()
+            override fun read(b: ByteArray, off: Int, len: Int): Int = if (calls++ == 0) 0 else delegate.read(b, off, len)
+        }
+
+        // When
+        InStream(inputStream).send(fakeClamd.address)
+
+        // Then: no zero-length chunk was sent before the end of the stream
+        assertThat(fakeClamd.requests.single().chunks.map { it.size }).containsExactly(3)
+    }
+
+    @Test
+    fun `should parse a virus found in the stream`() {
+        FakeClamd { if (it.command == "INSTREAM") "stream: Eicar-Signature FOUND" else null }.use { clamd ->
+            val result = InStream(ByteArrayInputStream(ByteArray(10))).send(clamd.address)
+
+            assertThat(result).isEqualTo(ScanResult.VirusFound(mapOf("stream" to listOf("Eicar-Signature"))))
+        }
     }
 
     @ParameterizedTest
     @ValueSource(ints = [0, -1])
     fun `should throw exception if chunkSize is less than or equal to 0`(chunkSize: Int) {
-        //given
-        //when
-        //then
-        assertThatExceptionOfType(InvalidOptionValueException::class.java).isThrownBy { InStream(mockk(), chunkSize) }
-    }
-
-    private fun prepareMocks(inputStream: InputStream): MutableList<ByteBuffer> {
-        every { inputStream.read(any()) } answers { firstArg<ByteArray>().size } andThen -1
-
-        val bufferWrites = mutableListOf<ByteBuffer>()
-        every { SocketChannel.open(any<SocketAddress>()) } returns mockk<SocketChannel> {
-            every { write(capture(bufferWrites)) } returns 0
-            every { read(any<ByteBuffer>()) } returns -1
-        }
-        return bufferWrites
+        assertThatExceptionOfType(InvalidOptionValueException::class.java)
+            .isThrownBy { InStream(ByteArrayInputStream(ByteArray(0)), chunkSize) }
     }
 }
