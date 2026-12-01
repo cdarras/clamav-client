@@ -1,6 +1,7 @@
 package xyz.capybara.clamav
 
 import xyz.capybara.clamav.commands.*
+import xyz.capybara.clamav.commands.scan.AllMatchScan
 import xyz.capybara.clamav.commands.scan.ContScan
 import xyz.capybara.clamav.commands.scan.InStream
 import xyz.capybara.clamav.commands.scan.MultiScan
@@ -182,6 +183,30 @@ class ClamavClient private constructor(builder: Builder) {
      */
     @Throws(ClamavException::class)
     fun parallelScanServerPath(path: String): ScanResult = sendCommand(MultiScan(path))
+
+    /**
+     * Scans a file/directory located **on the filesystem of the ClamAV daemon** and reports every signature
+     * matching the infected file, instead of the first one. Like [scanServerPath] without `continueScan`, the scan
+     * of a directory stops at the first infected file. The path is converted with the [serverPlatform] separator.
+     *
+     * @param path absolute path of the file/directory on the filesystem of the ClamAV daemon
+     * @return result of the scan
+     * @throws ClamavException if the scan fails
+     */
+    @Throws(ClamavException::class)
+    fun allMatchScanServerPath(path: Path): ScanResult = allMatchScanServerPath(serverPlatform.toServerPath(path))
+
+    /**
+     * Scans a file/directory located **on the filesystem of the ClamAV daemon** and reports every signature
+     * matching the infected file, instead of the first one. Like [scanServerPath] without `continueScan`, the scan
+     * of a directory stops at the first infected file.
+     *
+     * @param path absolute path of the file/directory on the filesystem of the ClamAV daemon, sent as is
+     * @return result of the scan
+     * @throws ClamavException if the scan fails
+     */
+    @Throws(ClamavException::class)
+    fun allMatchScanServerPath(path: String): ScanResult = sendCommand(AllMatchScan(path))
 
     /**
      * Tries to connect to the ClamAV daemon.

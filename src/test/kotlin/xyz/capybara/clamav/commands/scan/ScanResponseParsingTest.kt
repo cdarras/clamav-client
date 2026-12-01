@@ -55,13 +55,22 @@ class ScanResponseParsingTest {
     }
 
     @Test
-    fun `should still return the found viruses when errors are reported for other files`() {
+    fun `should return the found viruses along with the errors reported for other files`() {
         val result = scanWithResponse(
             "/data/a.txt: Eicar-Signature FOUND\n" +
-                    "/data/locked.txt: Access denied. ERROR"
+                    "/data/locked.txt: Access denied. ERROR\n" +
+                    "/data/gone.txt: lstat() failed: No such file or directory. ERROR"
         )
 
-        assertThat(result).isEqualTo(ScanResult.VirusFound(mapOf("/data/a.txt" to listOf("Eicar-Signature"))))
+        assertThat(result).isEqualTo(
+            ScanResult.VirusFound(
+                foundViruses = mapOf("/data/a.txt" to listOf("Eicar-Signature")),
+                errors = mapOf(
+                    "/data/locked.txt" to "Access denied.",
+                    "/data/gone.txt" to "lstat() failed: No such file or directory."
+                )
+            )
+        )
     }
 
     @Test

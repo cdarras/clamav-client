@@ -252,6 +252,32 @@ class ClamavClientIT {
         assertThrows<StreamSizeLimitException> { clamavClient.scan(oneGibibyte) }
     }
 
+    @Test
+    fun `should detect a virus in a file copied to a ClamAV server (all-match scan)`() {
+        val virusFound = assertDoesNotThrow {
+            clamavClient.allMatchScanServerPath(SERVER_EICAR_PATH)
+        }
+
+        then(virusFound).isEqualTo(
+            ScanResult.VirusFound(mapOf(SERVER_EICAR_PATH.pathString to listOf(EICAR_SIGNATURE)))
+        )
+    }
+
+    @Test
+    fun `should stop at the first infected file of a directory copied to a ClamAV server (all-match scan)`() {
+        val virusFound = assertDoesNotThrow {
+            clamavClient.allMatchScanServerPath(SERVER_TMP_PATH)
+        }
+
+        then(virusFound).isExactlyInstanceOf(ScanResult.VirusFound::class.java)
+        with(virusFound as ScanResult.VirusFound) {
+            // the order in which clamd walks the directory is not guaranteed: either copy may be reported
+            then(this.foundViruses).hasSize(1)
+            then(this.foundViruses.keys.single()).isIn(SERVER_EICAR_PATH.pathString, SERVER_EICAR_COPY_PATH.pathString)
+            then(this.foundViruses.values.single()).containsExactly(EICAR_SIGNATURE)
+        }
+    }
+
     class KGenericContainer(imageName: String) : GenericContainer<KGenericContainer>(imageName)
 
 
