@@ -1,16 +1,14 @@
 package xyz.capybara.clamav.commands.scan
 
-import xyz.capybara.clamav.commands.scan.result.ScanResult
 import xyz.capybara.clamav.CommunicationException
 import xyz.capybara.clamav.InvalidOptionValueException
-
+import xyz.capybara.clamav.commands.scan.result.ScanResult
+import xyz.capybara.clamav.commands.withConnection
+import java.io.BufferedOutputStream
+import java.io.DataOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.net.InetSocketAddress
-import java.nio.Buffer
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
-import java.nio.channels.SocketChannel
 
 internal class InStream(private val inputStream: InputStream,
                         chunkSize : Int = DEFAULT_CHUNK_SIZE) : ScanCommand() {
@@ -24,32 +22,29 @@ internal class InStream(private val inputStream: InputStream,
     private val chunkSize = chunkSize.takeIf { it > 0 }
         ?: throw InvalidOptionValueException(commandString, "chunkSize", "must be greater than 0")
 
-    override fun send(server: InetSocketAddress): ScanResult {
+    override fun send(server: InetSocketAddress, timeoutMillis: Int): ScanResult {
         try {
-            SocketChannel.open(server).use {
-                it.write(rawCommand)
+            return withConnection(server, timeoutMillis) { socket ->
+                // DataOutputStream writes integers in big-endian order (== network byte order)
+                // and, unlike SocketChannel.write(), always writes the whole content
+                val output = DataOutputStream(BufferedOutputStream(socket.getOutputStream(), chunkSize + 4))
+                output.write(rawCommand)
 
-                // ByteBuffer order must be big-endian ( == network byte order)
-                // It is, by default, but it doesn't hurt to set it anyway
-                val length = ByteBuffer.allocate(4).order(ByteOrder.BIG_ENDIAN)
                 val data = ByteArray(chunkSize)
-                var chunkSize = chunkSize
-                while (chunkSize != -1) {
-                    chunkSize = inputStream.read(data)
-                    if (chunkSize > 0) {
-                        (length as Buffer).clear()
-                        (length.putInt(chunkSize) as Buffer).flip()
+                var readSize = inputStream.read(data)
+                while (readSize != -1) {
+                    if (readSize > 0) {
                         // The format of the chunk is: '<length><data>'
-                        it.write(length)
-                        it.write(ByteBuffer.wrap(data, 0, chunkSize))
+                        output.writeInt(readSize)
+                        output.write(data, 0, readSize)
                     }
+                    readSize = inputStream.read(data)
                 }
-                (length as Buffer).clear()
                 // Terminate the stream by sending a zero-length chunk
-                (length.putInt(0) as Buffer).flip()
-                it.write(length)
+                output.writeInt(0)
+                output.flush()
 
-                return readResponse(it)
+                readResponse(socket.getInputStream())
             }
         } catch (e: IOException) {
             throw CommunicationException(e)

@@ -1,6 +1,5 @@
 package xyz.capybara.clamav
 
-import mu.KotlinLogging
 import org.assertj.core.api.BDDAssertions.then
 import org.assertj.core.data.MapEntry.entry
 import org.junit.jupiter.api.*
@@ -15,8 +14,9 @@ import java.nio.file.Paths
 import java.util.*
 import kotlin.concurrent.schedule
 import kotlin.io.path.pathString
+import org.slf4j.LoggerFactory
 
-private val logger = KotlinLogging.logger {}
+private val logger = LoggerFactory.getLogger(ClamavClientIT::class.java)
 
 @Suppress("RECEIVER_NULLABILITY_MISMATCH_BASED_ON_JAVA_ANNOTATIONS")
 @Testcontainers
@@ -35,7 +35,7 @@ class ClamavClientIT {
         @Container
         @JvmStatic
         private val clamavContainer = KGenericContainer("clamav/clamav")
-            .withLogConsumer { Slf4jLogConsumer(logger) }
+            .withLogConsumer(Slf4jLogConsumer(logger))
             .withClasspathResourceMapping(LOCAL_EICAR_PATH.pathString, SERVER_EICAR_PATH.pathString, BindMode.READ_ONLY)
             .withClasspathResourceMapping(
                 LOCAL_EICAR_PATH.pathString,

@@ -1,56 +1,76 @@
 package xyz.capybara.clamav.commands
 
-import mu.KLogging
+import org.slf4j.Logger
+import org.slf4j.LoggerFactory
 import xyz.capybara.clamav.ClamavException
 import xyz.capybara.clamav.CommunicationException
 import xyz.capybara.clamav.UnknownCommandException
 import java.io.IOException
+import java.io.InputStream
 import java.net.InetSocketAddress
-import java.nio.ByteBuffer
-import java.nio.channels.SocketChannel
+import java.net.Socket
 import java.nio.charset.StandardCharsets
+
+/** No timeout: connect and read block indefinitely (behavior of versions <= 2.1.2). */
+internal const val NO_TIMEOUT = 0
+
+/**
+ * Opens a new connection to [server] and passes the connected socket to [block].
+ *
+ * - The host name of [server] is resolved again on every connection, so that a ClamAV daemon whose IP address
+ *   changes (container restart, failover...) is reached without having to recreate the client.
+ * - [timeoutMillis] bounds both the connection and every read on the socket. [NO_TIMEOUT] means no timeout.
+ *
+ * A plain blocking [Socket] is used on purpose: `SocketChannel.read()` ignores `SO_TIMEOUT` and
+ * `SocketChannel.write()` may write only part of a buffer, whereas the socket streams honor the timeout
+ * and always write the whole content.
+ */
+internal fun <R> withConnection(server: InetSocketAddress, timeoutMillis: Int, block: (Socket) -> R): R {
+    val address = InetSocketAddress(server.hostString, server.port)
+    return Socket().use { socket ->
+        socket.soTimeout = timeoutMillis
+        socket.connect(address, timeoutMillis)
+        block(socket)
+    }
+}
 
 internal abstract class Command<out T> {
     abstract val commandString: String
 
-    open fun send(server: InetSocketAddress): T {
+    protected abstract val format: CommandFormat
+
+    /** Optional argument appended to the command, separated by a space. */
+    protected open val commandArgument: String?
+        get() = null
+
+    protected val rawCommand: ByteArray
+        get() {
+            val argument = commandArgument?.let { " $it" } ?: ""
+            return "${format.prefix}$commandString$argument${format.terminator}".toByteArray(StandardCharsets.UTF_8)
+        }
+
+    open fun send(server: InetSocketAddress, timeoutMillis: Int = NO_TIMEOUT): T {
         try {
-            SocketChannel.open(server).use {
-                it.write(rawCommand)
-                return readResponse(it)
+            return withConnection(server, timeoutMillis) { socket ->
+                socket.getOutputStream().apply {
+                    write(rawCommand)
+                    flush()
+                }
+                readResponse(socket.getInputStream())
             }
         } catch (e: IOException) {
             throw CommunicationException(e)
         }
     }
 
-    protected abstract val format: CommandFormat
-
-    protected open val rawCommand: ByteBuffer
-        get() = ByteBuffer.wrap("${format.prefix}$commandString${format.terminator}".toByteArray(StandardCharsets.UTF_8))
-
+    /** Reads the whole response: the ClamAV daemon closes the connection once the response has been sent. */
     @Throws(IOException::class)
-    protected fun readResponse(socketChannel: SocketChannel): T {
-        var readByteBuffer = ByteBuffer.allocate(32)
-        var responseByteArray = ByteArray(0)
-
-        var readSize = socketChannel.read(readByteBuffer)
-        while (readSize > -1) {
-            var readByteArray = readByteBuffer.array()
-            if (readSize < 32) {
-                readByteArray = readByteArray.sliceArray(0 until readSize)
-            }
-            responseByteArray = responseByteArray.plus(readByteArray)
-
-            readByteBuffer = ByteBuffer.allocate(32)
-            readSize = socketChannel.read(readByteBuffer)
-        }
-
-        val responseString = removeResponseTerminator(responseByteArray.decodeToString())
+    protected fun readResponse(inputStream: InputStream): T {
+        val responseString = removeResponseTerminator(inputStream.readBytes().toString(StandardCharsets.UTF_8))
         if (responseString == "UNKNOWN COMMAND") {
             throw UnknownCommandException(commandString)
         }
-        logger.debug { "$commandString - Response: $responseString" }
+        logger.debug("{} - Response: {}", commandString, responseString)
         return parseResponse(responseString)
     }
 
@@ -71,5 +91,7 @@ internal abstract class Command<out T> {
         }
     }
 
-    companion object: KLogging()
+    companion object {
+        internal val logger: Logger = LoggerFactory.getLogger(Command::class.java)
+    }
 }

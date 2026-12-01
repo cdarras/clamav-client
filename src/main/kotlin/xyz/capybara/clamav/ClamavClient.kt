@@ -6,12 +6,11 @@ import xyz.capybara.clamav.commands.scan.InStream
 import xyz.capybara.clamav.commands.scan.MultiScan
 import xyz.capybara.clamav.commands.scan.Scan
 import xyz.capybara.clamav.commands.scan.result.ScanResult
+import xyz.capybara.clamav.commands.withConnection
 import java.io.File
+import java.io.IOException
 import java.io.InputStream
-import java.net.ConnectException
 import java.net.InetSocketAddress
-import java.net.SocketTimeoutException
-import java.nio.channels.spi.SelectorProvider
 import java.nio.file.Path
 
 /**
@@ -22,12 +21,20 @@ import java.nio.file.Path
  *
  * @property server         Server socket address (IP address and port or hostname and port)
  * @property serverPlatform Server platform (determines the file path separator to use when launching a file/directory scan on the server filesystem)
+ * @property timeoutMillis  Timeout in milliseconds applied to the connection and to every read of every command.
+ *                          `0` (the default) means no timeout. When using a timeout, choose a value long enough
+ *                          for the ClamAV daemon to scan your largest files.
  */
 open class ClamavClient
 @JvmOverloads
 constructor(val server: InetSocketAddress,
-                          val serverPlatform: Platform = DEFAULT_SERVER_PLATFORM
+            val serverPlatform: Platform = DEFAULT_SERVER_PLATFORM,
+            val timeoutMillis: Int = DEFAULT_TIMEOUT_MILLIS
 ) {
+    init {
+        require(timeoutMillis >= 0) { "timeoutMillis must be greater than or equal to 0" }
+    }
+
     /**
      * Creates a ClamavClient which will connect to the ClamAV daemon on the given hostname running on the given platform.
      *
@@ -45,12 +52,14 @@ constructor(val server: InetSocketAddress,
      * @param serverHostname Server hostname
      * @param serverPort     Server port
      * @param serverPlatform Server platform (determines the file path separator to use when launching a file/directory scan on the server filesystem)
+     * @param timeoutMillis  Timeout in milliseconds applied to the connection and to every read (`0`: no timeout)
      */
     @JvmOverloads constructor(serverHostname: String,
                               serverPort: Int = DEFAULT_SERVER_PORT,
-                              serverPlatform: Platform = DEFAULT_SERVER_PLATFORM) : this(InetSocketAddress(serverHostname, serverPort), serverPlatform)
+                              serverPlatform: Platform = DEFAULT_SERVER_PLATFORM,
+                              timeoutMillis: Int = DEFAULT_TIMEOUT_MILLIS) : this(InetSocketAddress(serverHostname, serverPort), serverPlatform, timeoutMillis)
 
-    private val availableCommands: Collection<String> by lazy { VersionCommands.send(server) }
+    private val availableCommands: Collection<String> by lazy { VersionCommands.send(server, timeoutMillis) }
 
     /**
      * Pings the ClamAV daemon. If a correct response has been received, the method simply returns.
@@ -99,12 +108,12 @@ constructor(val server: InetSocketAddress,
      * Scans an `InputStream` and sends a response as soon as a virus has been found.
      *
      * @param inputStream inputStream to scan
-     * @param chunkSize chunk size to use when sending the data to ClamAV. Default is {@value #InStream.DEFAULT_CHUNK_SIZE}
+     * @param chunkSize chunk size in bytes to use when sending the data to ClamAV (default: 2048)
      * @return result of the scan
      * @throws ClamavException Exception holding the real cause of malfunction
      */
     @Throws(ClamavException::class)
-    fun scan(inputStream: InputStream, chunkSize: Int = InStream.DEFAULT_CHUNK_SIZE): ScanResult = sendCommand(InStream(inputStream, chunkSize))
+    @JvmOverloads fun scan(inputStream: InputStream, chunkSize: Int = InStream.DEFAULT_CHUNK_SIZE): ScanResult = sendCommand(InStream(inputStream, chunkSize))
 
     /**
      * Scans a file/directory on the filesystem of the ClamAV daemon and may continue the scan to the end
@@ -137,19 +146,11 @@ constructor(val server: InetSocketAddress,
      * @param timeout the timeout value to be used in milliseconds. (default: 3000ms)
      * @return true if the ClamAV daemon could be reached before the timeout expires, false otherwise.
      */
-    fun isReachable(timeout: Int = 3000) : Boolean {
+    @JvmOverloads fun isReachable(timeout: Int = 3000) : Boolean {
         return try {
             // perform an independent socket connection with a connection timeout.
-            return SelectorProvider.provider().openSocketChannel().use {
-                it.configureBlocking(true)
-                it.socket().use { socket ->
-                    socket.connect(server, timeout)
-                    true
-                }
-            }
-        } catch (e: SocketTimeoutException) {
-            false
-        } catch (e: ConnectException) {
+            withConnection(server, timeout) { true }
+        } catch (e: IOException) {
             false
         }
     }
@@ -158,7 +159,7 @@ constructor(val server: InetSocketAddress,
     private fun <T> sendCommand(command: Command<T>): T {
         try {
             if (command.commandString in availableCommands) {
-                return command.send(server)
+                return command.send(server, timeoutMillis)
             }
             throw UnsupportedCommandException(command.commandString)
         } catch (cause: RuntimeException) {
@@ -168,6 +169,8 @@ constructor(val server: InetSocketAddress,
 
     companion object {
         const val DEFAULT_SERVER_PORT = 3310
+        /** Default timeout: none, i.e. the behavior of versions <= 2.1.2. */
+        const val DEFAULT_TIMEOUT_MILLIS = 0
         @JvmField
         val DEFAULT_SERVER_PLATFORM = Platform.JVM_PLATFORM
     }
