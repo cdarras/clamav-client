@@ -9,6 +9,7 @@ import xyz.capybara.clamav.commands.scan.result.ScanResult
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.SocketTimeoutException
+import java.nio.file.Paths
 import java.time.Duration
 
 class ClamavClientTest {
@@ -53,6 +54,15 @@ class ClamavClientTest {
     }
 
     @Test
+    fun `should use the last transport set on the builder`() {
+        val socket = Paths.get("/var/run/clamav/clamd.ctl")
+
+        then(ClamavClient.builder().unixSocket(socket).build().unixSocket).isEqualTo(socket)
+        then(ClamavClient.builder().unixSocket(socket).host("clamav").build().unixSocket).isNull()
+        then(ClamavClient.builder().host("clamav").unixSocket(socket).build().unixSocket).isEqualTo(socket)
+    }
+
+    @Test
     fun `should reject invalid settings`() {
         val builder = ClamavClient.builder()
 
@@ -72,6 +82,29 @@ class ClamavClientTest {
             client.ping()
             then(client.version()).startsWith("ClamAV")
             then(client.scan("content".byteInputStream())).isEqualTo(ScanResult.OK)
+        }
+    }
+
+    @Test
+    fun `should communicate with the ClamAV daemon through a Unix domain socket`() {
+        FakeClamd(unixSocket = true).use { clamd ->
+            val client = clamd.clientBuilder().build()
+
+            client.ping()
+            then(client.version()).startsWith("ClamAV")
+            then(client.scan("content".byteInputStream())).isEqualTo(ScanResult.OK)
+            then(client.isReachable()).isTrue
+        }
+    }
+
+    @Test
+    fun `should fail with a timeout when the ClamAV daemon does not respond on a Unix domain socket`() {
+        FakeClamd(unixSocket = true) { null }.use { clamd ->
+            val client = clamd.clientBuilder().readTimeout(Duration.ofMillis(300)).build()
+
+            assertTimeoutPreemptively(Duration.ofSeconds(10)) {
+                assertThatExceptionOfType(ClamavTimeoutException::class.java).isThrownBy { client.ping() }
+            }
         }
     }
 

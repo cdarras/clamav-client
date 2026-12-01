@@ -71,6 +71,21 @@ class InStreamTest {
     }
 
     @Test
+    fun `should send the whole content of a large stream through a Unix domain socket`() {
+        FakeClamd(unixSocket = true).use { clamd ->
+            // Given: large enough to fill the socket buffers many times, with a non-blocking channel
+            val content = Random(11).nextBytes(20 * 1024 * 1024)
+
+            // When
+            val result = InStream(ByteArrayInputStream(content), 64 * 1024).sendTo(clamd)
+
+            // Then
+            assertThat(result).isEqualTo(ScanResult.OK)
+            assertThat(clamd.requests.single().streamContent).isEqualTo(content)
+        }
+    }
+
+    @Test
     fun `should skip empty reads of the input stream`() {
         // Given: an input stream returning 0 bytes before returning data
         val content = byteArrayOf(1, 2, 3)

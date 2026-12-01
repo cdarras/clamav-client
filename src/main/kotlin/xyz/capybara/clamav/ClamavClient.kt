@@ -15,6 +15,7 @@ import java.time.Duration
 import javax.net.SocketFactory
 import xyz.capybara.clamav.connection.Connector
 import xyz.capybara.clamav.connection.TcpConnector
+import xyz.capybara.clamav.connection.UnixSocketConnector
 
 /**
  * Client of the ClamAV daemon (clamd). Create it with [builder]:
@@ -30,11 +31,14 @@ import xyz.capybara.clamav.connection.TcpConnector
  */
 class ClamavClient private constructor(builder: Builder) {
 
-    /** Host name or IP address of the ClamAV daemon. */
+    /** Host name or IP address of the ClamAV daemon (not used with a [unixSocket]). */
     val host: String = builder.host
 
-    /** TCP port of the ClamAV daemon. */
+    /** TCP port of the ClamAV daemon (not used with a [unixSocket]). */
     val port: Int = builder.port
+
+    /** Unix domain socket of the ClamAV daemon, `null` to connect over TCP to [host] and [port]. */
+    val unixSocket: Path? = builder.unixSocket
 
     /** Platform of the ClamAV daemon: determines the path separator of server-side paths. */
     val serverPlatform: Platform = builder.serverPlatform
@@ -48,7 +52,8 @@ class ClamavClient private constructor(builder: Builder) {
     /** Size in bytes of the chunks used to send contents to scan. */
     val chunkSize: Int = builder.chunkSize
 
-    private val connector: Connector = TcpConnector(host, port, readTimeout, builder.socketFactory)
+    private val connector: Connector = unixSocket?.let { UnixSocketConnector(it, readTimeout) }
+        ?: TcpConnector(host, port, readTimeout, builder.socketFactory)
 
     private val availableCommands: Collection<String> by lazy { VersionCommands.send(connector, connectTimeout) }
 
@@ -160,6 +165,8 @@ class ClamavClient private constructor(builder: Builder) {
             private set
         internal var port: Int = DEFAULT_SERVER_PORT
             private set
+        internal var unixSocket: Path? = null
+            private set
         internal var serverPlatform: Platform = Platform.JVM_PLATFORM
             private set
         internal var connectTimeout: Duration = DEFAULT_CONNECT_TIMEOUT
@@ -171,17 +178,28 @@ class ClamavClient private constructor(builder: Builder) {
         internal var socketFactory: SocketFactory = SocketFactory.getDefault()
             private set
 
-        /** Host name or IP address of the daemon (default: `localhost`). Resolved again on every connection. */
+        /**
+         * Host name or IP address of the daemon (default: `localhost`). Resolved again on every connection.
+         * Connects over TCP instead of a previously set [unixSocket].
+         */
         fun host(host: String) = apply {
             require(host.isNotBlank()) { "host must not be blank" }
             this.host = host
+            this.unixSocket = null
         }
 
         /** TCP port of the daemon (default: [DEFAULT_SERVER_PORT]). */
         fun port(port: Int) = apply {
             require(port in 1..65535) { "port must be between 1 and 65535: $port" }
             this.port = port
+            this.unixSocket = null
         }
+
+        /**
+         * Unix domain socket of the daemon (clamd `LocalSocket` setting), e.g. `/var/run/clamav/clamd.ctl`,
+         * instead of TCP. The connect timeout and the socket factory do not apply to Unix domain sockets.
+         */
+        fun unixSocket(path: Path) = apply { this.unixSocket = path }
 
         /** Host and port of the daemon. */
         fun address(address: InetSocketAddress) = host(address.hostString).port(address.port)
