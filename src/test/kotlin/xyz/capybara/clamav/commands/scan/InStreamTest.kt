@@ -10,8 +10,9 @@ import org.junit.jupiter.api.condition.JRE
 import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
+import xyz.capybara.clamav.ClamavClient
 import xyz.capybara.clamav.FakeClamd
-import xyz.capybara.clamav.InvalidOptionValueException
+import xyz.capybara.clamav.sendTo
 import xyz.capybara.clamav.StreamSizeLimitException
 import xyz.capybara.clamav.commands.scan.result.ScanResult
 import java.io.ByteArrayInputStream
@@ -32,7 +33,7 @@ class InStreamTest {
         val content = Random(42).nextBytes(10_000)
 
         // When
-        val result = InStream(ByteArrayInputStream(content), chunkSize).send(fakeClamd.address)
+        val result = InStream(ByteArrayInputStream(content), chunkSize).sendTo(fakeClamd)
 
         // Then
         assertThat(result).isEqualTo(ScanResult.OK)
@@ -46,14 +47,14 @@ class InStreamTest {
     @Test
     fun `should use the default chunkSize when chunkSize is not configured`() {
         // Given
-        val content = ByteArray(InStream.DEFAULT_CHUNK_SIZE * 2 + 1)
+        val content = ByteArray(ClamavClient.DEFAULT_CHUNK_SIZE * 2 + 1)
 
         // When
-        InStream(ByteArrayInputStream(content)).send(fakeClamd.address)
+        InStream(ByteArrayInputStream(content), ClamavClient.DEFAULT_CHUNK_SIZE).sendTo(fakeClamd)
 
         // Then
         assertThat(fakeClamd.requests.single().chunks.map { it.size })
-            .containsExactly(InStream.DEFAULT_CHUNK_SIZE, InStream.DEFAULT_CHUNK_SIZE, 1)
+            .containsExactly(ClamavClient.DEFAULT_CHUNK_SIZE, ClamavClient.DEFAULT_CHUNK_SIZE, 1)
     }
 
     @Test
@@ -62,11 +63,26 @@ class InStreamTest {
         val content = Random(7).nextBytes(20 * 1024 * 1024)
 
         // When
-        val result = InStream(ByteArrayInputStream(content), 64 * 1024).send(fakeClamd.address)
+        val result = InStream(ByteArrayInputStream(content), 64 * 1024).sendTo(fakeClamd)
 
         // Then
         assertThat(result).isEqualTo(ScanResult.OK)
         assertThat(fakeClamd.requests.single().streamContent).isEqualTo(content)
+    }
+
+    @Test
+    fun `should send the whole content of a large stream through a Unix domain socket`() {
+        FakeClamd(unixSocket = true).use { clamd ->
+            // Given: large enough to fill the socket buffers many times, with a non-blocking channel
+            val content = Random(11).nextBytes(20 * 1024 * 1024)
+
+            // When
+            val result = InStream(ByteArrayInputStream(content), 64 * 1024).sendTo(clamd)
+
+            // Then
+            assertThat(result).isEqualTo(ScanResult.OK)
+            assertThat(clamd.requests.single().streamContent).isEqualTo(content)
+        }
     }
 
     @Test
@@ -81,7 +97,7 @@ class InStreamTest {
         }
 
         // When
-        InStream(inputStream).send(fakeClamd.address)
+        InStream(inputStream, ClamavClient.DEFAULT_CHUNK_SIZE).sendTo(fakeClamd)
 
         // Then: no zero-length chunk was sent before the end of the stream
         assertThat(fakeClamd.requests.single().chunks.map { it.size }).containsExactly(3)
@@ -90,7 +106,7 @@ class InStreamTest {
     @Test
     fun `should parse a virus found in the stream`() {
         FakeClamd { if (it.command == "INSTREAM") "stream: Eicar-Signature FOUND" else null }.use { clamd ->
-            val result = InStream(ByteArrayInputStream(ByteArray(10))).send(clamd.address)
+            val result = InStream(ByteArrayInputStream(ByteArray(10)), ClamavClient.DEFAULT_CHUNK_SIZE).sendTo(clamd)
 
             assertThat(result).isEqualTo(ScanResult.VirusFound(mapOf("stream" to listOf("Eicar-Signature"))))
         }
@@ -104,7 +120,7 @@ class InStreamTest {
         // in the socket buffers, so the client finishes sending before reading the response
         FakeClamd(maxStreamLength = 100).use { clamd ->
             assertThatExceptionOfType(StreamSizeLimitException::class.java)
-                .isThrownBy { InStream(ByteArrayInputStream(ByteArray(1_000)), 64).send(clamd.address) }
+                .isThrownBy { InStream(ByteArrayInputStream(ByteArray(1_000)), 64).sendTo(clamd) }
                 .withMessageContaining(FakeClamd.SIZE_LIMIT_RESPONSE)
         }
     }
@@ -117,7 +133,7 @@ class InStreamTest {
         // the next writes fail, and the response sent before the reset is read afterwards
         FakeClamd(maxStreamLength = 100).use { clamd ->
             assertThatExceptionOfType(StreamSizeLimitException::class.java)
-                .isThrownBy { InStream(ByteArrayInputStream(ByteArray(20 * 1024 * 1024)), 64).send(clamd.address) }
+                .isThrownBy { InStream(ByteArrayInputStream(ByteArray(20 * 1024 * 1024)), 64).sendTo(clamd) }
                 .withMessageContaining(FakeClamd.SIZE_LIMIT_RESPONSE)
         }
     }
@@ -125,7 +141,7 @@ class InStreamTest {
     @ParameterizedTest
     @ValueSource(ints = [0, -1])
     fun `should throw exception if chunkSize is less than or equal to 0`(chunkSize: Int) {
-        assertThatExceptionOfType(InvalidOptionValueException::class.java)
+        assertThatExceptionOfType(IllegalArgumentException::class.java)
             .isThrownBy { InStream(ByteArrayInputStream(ByteArray(0)), chunkSize) }
     }
 }

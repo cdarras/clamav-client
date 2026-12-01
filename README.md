@@ -1,11 +1,14 @@
 # Java ClamAV Client Library
 [![Build Status](https://github.com/cdarras/clamav-client/actions/workflows/maven.yml/badge.svg?branch=master)](https://github.com/cdarras/clamav-client/actions/workflows/maven.yml) [![Maven Central](https://img.shields.io/maven-central/v/xyz.capybara/clamav-client.svg)](https://search.maven.org/#search%7Cga%7C1%7Cg%3A%22xyz.capybara%22%20AND%20a%3A%22clamav-client%22)
 
-A simple yet efficient Java client library for the [ClamAV antivirus](https://www.clamav.net/) daemon.
+A simple yet efficient Java client library for the [ClamAV antivirus](https://www.clamav.net/) daemon (clamd).
 
 ## Pre-requisites
 
-This library requires a JDK version 8 or higher.
+This library requires Java 17 or higher.
+
+The 2.x versions support Java 8: their maintenance branch is [`2.x`](https://github.com/cdarras/clamav-client/tree/2.x).
+Coming from 2.x? See the [migration notes](CHANGELOG.md#migrating-from-2x).
 
 ## Installing
 
@@ -16,7 +19,7 @@ Add this dependency to the `<dependencies>` section of your `pom.xml` file:
 <dependency>
     <groupId>xyz.capybara</groupId>
     <artifactId>clamav-client</artifactId>
-    <version>2.2.0</version>
+    <version>3.0.0</version>
 </dependency>
 ```
 
@@ -24,152 +27,146 @@ Add this dependency to the `<dependencies>` section of your `pom.xml` file:
 Add this dependency to the `dependencies` section of your `build.gradle` file:
 
 ```gradle
-implementation 'xyz.capybara:clamav-client:2.2.0'
+implementation 'xyz.capybara:clamav-client:3.0.0'
 ```
 
-### Manually
-Alternatively, you can download the jar file of this library directly from the Maven Central Repository website and add it to the classpath of your application: [Download page](http://search.maven.org/#search|gav|1|g%3A%22xyz.capybara%22%20AND%20a%3A%22clamav-client%22).
+The library logs through [SLF4J](https://www.slf4j.org/), which must be on the classpath of your application.
 
 ## Usage
 
-After the library has been added to your build, start by creating an instance:
+### Creating a client
+
+Create a client with its builder. Every setting has a default value: the following client connects to `localhost:3310`.
 
 ```java
-ClamavClient client = new ClamavClient("localhost");
+ClamavClient client = ClamavClient.builder().build();
 ```
 
-By default, the client will try to connect to the port `3310` which is the default ClamAV daemon port.
-
-If your ClamAV daemon listens to another port, you can indicate it with:
+The available settings:
 
 ```java
-ClamavClient client = new ClamavClient("localhost", 3311);
+ClamavClient client = ClamavClient.builder()
+    .host("clamav")                        // default: localhost, resolved again on every connection
+    .port(3310)                            // default: 3310
+    .connectTimeout(Duration.ofSeconds(5)) // default: 10 seconds
+    .readTimeout(Duration.ofMinutes(5))    // default: none
+    .chunkSize(64 * 1024)                  // size of the chunks sent to scan contents, default: 64 KiB
+    .serverPlatform(Platform.UNIX)         // path separator of the daemon, default: the platform of this JVM
+    .build();
 ```
 
-**Be careful** if you intend to use the functionality of scan of a file/directory on the server filesystem and if the ClamAV daemon is running on an OS having a different path separator than the OS on which your Java application is running.
-(for example, if your Java application is running on a Windows platform but the ClamAV daemon is running on a remote UNIX platform)
+The client is immutable and thread-safe: every command opens its own connection to the daemon.
 
-You will then have to explicitly indicate the target server platform to the client library at instantiation:
+#### Timeouts
+
+The **connect timeout** bounds the connection to the daemon. The **read timeout** bounds every wait for data from the
+daemon: without it, a hung daemon or a connection silently dropped by the network blocks the calling thread forever.
+Choose a read timeout long enough for the daemon to scan your largest contents. `Duration.ZERO` means no timeout.
+
+#### Unix domain socket
+
+When clamd only listens on a Unix domain socket (`LocalSocket` setting of `clamd.conf`), for example in a sidecar
+container sharing a volume with your application:
+
 ```java
-ClamavClient client = new ClamavClient("localhost", Platform.UNIX);
-
-// Or with an alternate port number:
-ClamavClient client = new ClamavClient("localhost", 3311, Platform.UNIX);
+ClamavClient client = ClamavClient.builder()
+    .unixSocket(Paths.get("/var/run/clamav/clamd.ctl"))
+    .readTimeout(Duration.ofMinutes(5))
+    .build();
 ```
 
-By default, the chosen file separator will be the one of the platform your Java application is running on.
+#### TLS
 
-### Timeout
-
-By default, the client waits indefinitely for the ClamAV daemon. To avoid blocking a thread forever when the daemon
-hangs or the network silently drops the connection, set a timeout in milliseconds. It bounds the connection and every
-read of every command:
+clamd does not support TLS. To reach it through a TLS proxy such as [stunnel](https://www.stunnel.org/), give the
+builder an `SSLSocketFactory`:
 
 ```java
-ClamavClient client = new ClamavClient("localhost", 3310, Platform.JVM_PLATFORM, 30_000);
-
-// Or with a socket address:
-ClamavClient client = new ClamavClient(new InetSocketAddress("localhost", 3310), Platform.JVM_PLATFORM, 30_000);
+ClamavClient client = ClamavClient.builder()
+    .host("clamav.example.com").port(3311)
+    .socketFactory(SSLSocketFactory.getDefault())
+    .build();
 ```
 
-Choose a value long enough for the daemon to scan your largest files: a scan which takes longer fails with a `ClamavException`.
+### Scanning local contents
 
-The host name of the daemon is resolved on every connection, so the client keeps working when the IP address
-of the daemon changes (for example when its container is restarted).
-
-### Commands
-
-#### Scan commands
+These methods send the content to the daemon, which scans it in memory:
 
 ```java
-ScanResult scan(InputStream inputStream)
-ScanResult scan(InputStream inputStream, int chunkSize)
+ScanResult scan(InputStream inputStream) // read until its end, not closed
+ScanResult scan(byte[] content)
+ScanResult scan(Path file)               // a file on the filesystem of your application
 ```
 
-Scans an `InputStream` and sends a response as soon as a virus has been found. The `chunkSize` can be used to control the size of the chunks sent to ClamAV. Defaults to `65536` bytes (64 KiB).
+The daemon refuses contents larger than its `StreamMaxLength` setting: the scan then fails with a
+`StreamSizeLimitException`. Raise that limit in `clamd.conf` to scan larger contents. On Windows, a content much larger
+than the limit makes the daemon reset the connection before its response can be read: a
+`ClamavCommunicationException` is thrown instead.
 
-The ClamAV daemon refuses streams larger than its `StreamMaxLength` setting: the scan then fails with a `ClamavException` caused by a `StreamSizeLimitException`. For large contents, the daemon closes the connection before the end of the stream: the `StreamSizeLimitException` is then only reported on Java 13 and higher, and not on Windows: older Java versions and Windows report a `CommunicationException`. Raise that limit in `clamd.conf` if you need to scan larger contents.
+### Scanning files on the server
+
+These methods ask the daemon to scan a file or directory located **on its own filesystem**:
 
 ```java
-ScanResult scan(Path path)
+ScanResult scanServerPath(Path path)                          // stops at the first virus found
+ScanResult scanServerPath(Path path, boolean continueScan)    // continueScan: scans the whole directory
+ScanResult parallelScanServerPath(Path path)                  // whole directory, with several threads
+ScanResult allMatchScanServerPath(Path path)                  // every signature matching the first infected file
 ```
 
-Scans a file/directory on the filesystem of the ClamAV daemon and sends a response as soon as a virus has been found.
+Each method also accepts a `String` path, sent as is. A `Path` is converted with the separator of the
+`serverPlatform` of the client: set it when the daemon runs on another platform than your application
+(for example `Platform.UNIX` when your application runs on Windows and the daemon on Linux).
+
+### Scan result
+
+A `ScanResult` is either:
+
+1. `ScanResult.OK`: no virus has been found,
+2. `ScanResult.VirusFound`: viruses have been found.
+  - `foundViruses`: key: path of the infected file (`stream` for scanned contents), value: names of the viruses found in the file
+  - `errors`: errors reported by a scan of a server-side directory for other files. Key: path of the file, value: error message
+
+`ScanResult` is a sealed class. From Java 21:
 
 ```java
-ScanResult scan(Path path, boolean continueScan)
-```
-
-Scans a file/directory on the filesystem of the ClamAV daemon and may continue the scan to the end even if a virus has been found, depending on the `continueScan` argument.
-
-```java
-ScanResult parallelScan(Path path)
-```
-
-Scans a file/directory on the filesystem of the ClamAV daemon and will continue the scan to the end even if a virus has been found.
-This method may improve performances on SMP systems by performing a multi-threaded scan.
-
-#### Scan result
-
-The `ScanResult` object returned by the scan commands can be of two types:
-
-1. `OK`: if no viruses have been found,
-2. `VirusFound`: if viruses have been found. Information about the infected files are stored in the `foundViruses` member map filled as following:
-  - Key: infected file path
-  - Value: list of viruses found in the file
-
-#### Usage of the scan result
-
-In Java:
-```java
-if (scanResult instanceof ScanResult.OK) {
-    // OK
-} else if (scanResult instanceof ScanResult.VirusFound) {
-    Map<String, Collection<String>> viruses = ((ScanResult.VirusFound) scanResult).getFoundViruses();
+switch (client.scan(inputStream)) {
+    case ScanResult.OK ok -> accept();
+    case ScanResult.VirusFound found -> reject(found.getFoundViruses());
 }
 ```
 
-The same code in Kotlin would be much more readable, thanks to the `when` keyword and the smart-casting ability of the language:
+In Kotlin:
+
 ```kotlin
-when (scanResult) {
-    is ScanResult.OK -> // OK
-    is ScanResult.VirusFound -> scanResult.foundViruses
+when (val result = client.scan(inputStream)) {
+    is ScanResult.OK -> accept()
+    is ScanResult.VirusFound -> reject(result.foundViruses)
 }
 ```
 
-#### Admin commands
+### Errors
+
+Every command throws a subclass of `ClamavException` (an unchecked exception) when it fails:
+
+| Exception | Cause |
+|---|---|
+| `ClamavCommunicationException` | The daemon cannot be reached, or the connection failed |
+| `ClamavTimeoutException` | A `ClamavCommunicationException`: the connect or read timeout expired |
+| `ScanFailureException` | The daemon reported an error while scanning (`... ERROR`) |
+| `StreamSizeLimitException` | A `ScanFailureException`: the content is larger than the `StreamMaxLength` of the daemon |
+| `UnsupportedCommandException` | The daemon does not support the command |
+| `InvalidResponseException` | The daemon sent a response that the client does not understand |
+
+### Other commands
 
 ```java
-void reloadVirusDatabases()
+void ping()                  // throws a ClamavException if the daemon does not answer correctly
+boolean isReachable()        // or isReachable(Duration timeout): true if a connection can be established
+String version()             // version of the daemon
+String stats()               // statistics of the daemon
+void reloadVirusDatabases()  // reloads the virus databases
+void shutdownServer()        // immediately shuts down the daemon
 ```
-
-Triggers the virus databases reloading by the ClamAV daemon.
-
-```java
-void shutdownServer()
-```
-
-Immediately shutdowns the ClamAV daemon.
-
-#### Other commands
-
-```java
-void ping()
-```
-
-Pings the ClamAV daemon. If a correct response has been received, the method simply returns. Otherwise, a `ClamavException` exception is thrown.
-
-```java
-String version()
-```
-
-Requests the version of the ClamAV daemon.
-
-```java
-String stats()
-```
-
-Requests stats from the ClamAV daemon.
 
 ### Java module system
 
@@ -183,10 +180,10 @@ module my.application {
 
 ## Building from sources
 
-To build this library from its sources, an installation of Maven is required.
+To build this library from its sources, Java 17 or higher and Maven are required.
 Clone this repository and launch its build with the Maven command:
 
-```maven
+```shell
 mvn clean package
 ```
 
