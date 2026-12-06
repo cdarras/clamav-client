@@ -16,7 +16,7 @@ Add this dependency to the `<dependencies>` section of your `pom.xml` file:
 <dependency>
     <groupId>xyz.capybara</groupId>
     <artifactId>clamav-client</artifactId>
-    <version>2.2.0</version>
+    <version>2.4.0</version>
 </dependency>
 ```
 
@@ -24,7 +24,7 @@ Add this dependency to the `<dependencies>` section of your `pom.xml` file:
 Add this dependency to the `dependencies` section of your `build.gradle` file:
 
 ```gradle
-implementation 'xyz.capybara:clamav-client:2.2.0'
+implementation 'xyz.capybara:clamav-client:2.4.0'
 ```
 
 ### Manually
@@ -32,47 +32,37 @@ Alternatively, you can download the jar file of this library directly from the M
 
 ## Usage
 
-After the library has been added to your build, start by creating an instance:
+After the library has been added to your build, create a client with its builder. Every setting has a default value:
+the following client connects to `localhost:3310`, the default ClamAV daemon port.
 
 ```java
-ClamavClient client = new ClamavClient("localhost");
+ClamavClient client = ClamavClient.builder().build();
 ```
 
-By default, the client will try to connect to the port `3310` which is the default ClamAV daemon port.
-
-If your ClamAV daemon listens to another port, you can indicate it with:
+The available settings:
 
 ```java
-ClamavClient client = new ClamavClient("localhost", 3311);
+ClamavClient client = ClamavClient.builder()
+    .host("clamav")                     // default: localhost, resolved again on every connection
+    .port(3311)                         // default: 3310
+    .timeout(Duration.ofMinutes(5))     // default: none
+    .chunkSize(64 * 1024)               // size of the chunks sent by scan(InputStream), default: 64 KiB
+    .serverPlatform(Platform.UNIX)      // path separator of the daemon, default: the platform of this JVM
+    .build();
 ```
 
-**Be careful** if you intend to use the functionality of scan of a file/directory on the server filesystem and if the ClamAV daemon is running on an OS having a different path separator than the OS on which your Java application is running.
-(for example, if your Java application is running on a Windows platform but the ClamAV daemon is running on a remote UNIX platform)
+The constructors of `ClamavClient` are deprecated since 2.4.0 and removed in 3.0.0.
 
-You will then have to explicitly indicate the target server platform to the client library at instantiation:
-```java
-ClamavClient client = new ClamavClient("localhost", Platform.UNIX);
-
-// Or with an alternate port number:
-ClamavClient client = new ClamavClient("localhost", 3311, Platform.UNIX);
-```
-
-By default, the chosen file separator will be the one of the platform your Java application is running on.
+**Be careful** if you intend to use the functionality of scan of a file/directory on the server filesystem and if the ClamAV daemon is running on an OS having a different path separator than the OS on which your Java application is running
+(for example, if your Java application is running on a Windows platform but the ClamAV daemon is running on a remote UNIX platform):
+set the `serverPlatform` of the client. By default, the chosen file separator will be the one of the platform your Java application is running on.
 
 ### Timeout
 
 By default, the client waits indefinitely for the ClamAV daemon. To avoid blocking a thread forever when the daemon
-hangs or the network silently drops the connection, set a timeout in milliseconds. It bounds the connection and every
-read of every command:
-
-```java
-ClamavClient client = new ClamavClient("localhost", 3310, Platform.JVM_PLATFORM, 30_000);
-
-// Or with a socket address:
-ClamavClient client = new ClamavClient(new InetSocketAddress("localhost", 3310), Platform.JVM_PLATFORM, 30_000);
-```
-
-Choose a value long enough for the daemon to scan your largest files: a scan which takes longer fails with a `ClamavException`.
+hangs or the network silently drops the connection, set a timeout. It bounds the connection and every read of every
+command. Choose a value long enough for the daemon to scan your largest files: a scan which takes longer fails with a
+`ClamavException`. In 3.0.0, it is replaced by separate `connectTimeout` and `readTimeout` settings.
 
 The host name of the daemon is resolved on every connection, so the client keeps working when the IP address
 of the daemon changes (for example when its container is restarted).
@@ -193,18 +183,6 @@ mvn clean package
 If the build is successful, the jar file of the library will be found into the `target` directory.
 
 The integration tests (`mvn verify`) start a ClamAV daemon in a container: they require Docker.
-
-## Releasing
-
-Releases are published to Maven Central by the `release` GitHub workflow when a `clamav-client-X.Y.Z` tag is pushed:
-
-```shell
-mvn release:prepare
-```
-
-This sets the release version, tags it, sets the next development version and pushes everything.
-The workflow needs the following repository secrets: `CENTRAL_USERNAME` and `CENTRAL_TOKEN` (a user token of the
-[Central Portal](https://central.sonatype.com/)), `GPG_PRIVATE_KEY` (armored private key) and `GPG_PASSPHRASE`.
 
 ## Contributing
 
