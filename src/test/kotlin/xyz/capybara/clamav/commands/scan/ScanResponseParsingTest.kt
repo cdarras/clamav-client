@@ -3,7 +3,6 @@ package xyz.capybara.clamav.commands.scan
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatExceptionOfType
 import org.junit.jupiter.api.Test
-import xyz.capybara.clamav.ClamavClient
 import xyz.capybara.clamav.ClamavException
 import xyz.capybara.clamav.FakeClamd
 import xyz.capybara.clamav.Platform
@@ -19,7 +18,7 @@ class ScanResponseParsingTest {
         return FakeClamd { request ->
             if (request.command.substringBefore(' ') in scanCommands) response else FakeClamd.defaultResponse(request)
         }.use { clamd ->
-            ClamavClient(clamd.address, Platform.UNIX).scan(Paths.get("/data"), continueScan)
+            clamd.clientBuilder().serverPlatform(Platform.UNIX).build().scanServerPath(Paths.get("/data"), continueScan)
         }
     }
 
@@ -56,26 +55,33 @@ class ScanResponseParsingTest {
     }
 
     @Test
-    fun `should still return the found viruses when errors are reported for other files`() {
+    fun `should return the found viruses along with the errors reported for other files`() {
         val result = scanWithResponse(
             "/data/a.txt: Eicar-Signature FOUND\n" +
-                    "/data/locked.txt: Access denied. ERROR"
+                    "/data/locked.txt: Access denied. ERROR\n" +
+                    "/data/gone.txt: lstat() failed: No such file or directory. ERROR"
         )
 
-        assertThat(result).isEqualTo(ScanResult.VirusFound(mapOf("/data/a.txt" to listOf("Eicar-Signature"))))
+        assertThat(result).isEqualTo(
+            ScanResult.VirusFound(
+                foundViruses = mapOf("/data/a.txt" to listOf("Eicar-Signature")),
+                errors = mapOf(
+                    "/data/locked.txt" to "Access denied.",
+                    "/data/gone.txt" to "lstat() failed: No such file or directory."
+                )
+            )
+        )
     }
 
     @Test
     fun `should fail when errors are reported without any virus found`() {
-        assertThatExceptionOfType(ClamavException::class.java)
+        assertThatExceptionOfType(ScanFailureException::class.java)
             .isThrownBy { scanWithResponse("/data/a.txt: OK\n/data/locked.txt: Access denied. ERROR") }
-            .withCauseExactlyInstanceOf(ScanFailureException::class.java)
     }
 
     @Test
     fun `should fail with a dedicated exception when the daemon size limit is exceeded`() {
-        assertThatExceptionOfType(ClamavException::class.java)
+        assertThatExceptionOfType(StreamSizeLimitException::class.java)
             .isThrownBy { scanWithResponse(FakeClamd.SIZE_LIMIT_RESPONSE) }
-            .withCauseExactlyInstanceOf(StreamSizeLimitException::class.java)
     }
 }

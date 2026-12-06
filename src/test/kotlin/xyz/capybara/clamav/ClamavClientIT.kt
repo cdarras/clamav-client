@@ -59,7 +59,7 @@ class ClamavClientIT {
         fun initClamavClient() {
             val clamavServerHost = clamavContainer.host
             val clamavServerPort = clamavContainer.getMappedPort(ClamavClient.DEFAULT_SERVER_PORT)
-            clamavClient = ClamavClient(clamavServerHost, clamavServerPort)
+            clamavClient = ClamavClient.builder().host(clamavServerHost).port(clamavServerPort).build()
         }
 
         private lateinit var clamavClient: ClamavClient
@@ -144,7 +144,7 @@ class ClamavClientIT {
     @Test
     fun `should detect a virus (EICAR test file) in a file copied to a ClamAV server`() {
         val virusFound = assertDoesNotThrow {
-            clamavClient.scan(SERVER_EICAR_PATH)
+            clamavClient.scanServerPath(SERVER_EICAR_PATH)
         }
 
         // Then
@@ -157,7 +157,7 @@ class ClamavClientIT {
     @Test
     fun `should detect no viruses in a safe file copied to a ClamAV server`() {
         val virusFound = assertDoesNotThrow {
-            clamavClient.scan(SERVER_SAFE_FILE_PATH)
+            clamavClient.scanServerPath(SERVER_SAFE_FILE_PATH)
         }
         // Then
         then(virusFound).isExactlyInstanceOf(ScanResult.OK::class.java)
@@ -166,20 +166,24 @@ class ClamavClientIT {
     @Test
     fun `should detect the first found virus (EICAR test file) in a directory copied to a ClamAV server`() {
         val virusFound = assertDoesNotThrow {
-            clamavClient.scan(SERVER_TMP_PATH)
+            clamavClient.scanServerPath(SERVER_TMP_PATH)
         }
 
         // Then
         then(virusFound).isExactlyInstanceOf(ScanResult.VirusFound::class.java)
         with(virusFound as ScanResult.VirusFound) {
-            then(this.foundViruses).containsOnly(entry(SERVER_EICAR_PATH.pathString, listOf(EICAR_SIGNATURE)))
+            // SCAN stops at the first infected file, and the order in which clamd walks the directory is not
+            // guaranteed: either copy of the EICAR test file may be reported, but only one of them
+            then(this.foundViruses).hasSize(1)
+            then(this.foundViruses.keys.single()).isIn(SERVER_EICAR_PATH.pathString, SERVER_EICAR_COPY_PATH.pathString)
+            then(this.foundViruses.values.single()).containsExactly(EICAR_SIGNATURE)
         }
     }
 
     @Test
     fun `should detect all viruses (EICAR test files) in a directory copied to a ClamAV server`() {
         val virusFound = assertDoesNotThrow {
-            clamavClient.scan(SERVER_TMP_PATH, continueScan = true)
+            clamavClient.scanServerPath(SERVER_TMP_PATH, continueScan = true)
         }
 
         // Then
@@ -197,7 +201,7 @@ class ClamavClientIT {
     @Test
     fun `should detect all viruses (EICAR test files) in a directory copied to a ClamAV server (parallel scan)`() {
         val virusFound = assertDoesNotThrow {
-            clamavClient.parallelScan(SERVER_TMP_PATH)
+            clamavClient.parallelScanServerPath(SERVER_TMP_PATH)
         }
 
         // Then
@@ -219,7 +223,8 @@ class ClamavClientIT {
         val eicar = javaClass.getResource("/$LOCAL_EICAR_PATH").readBytes()
 
         val virusFound = assertDoesNotThrow {
-            clamavClient.scan(eicar.inputStream(), chunkSize)
+            ClamavClient.builder().host(clamavClient.host).port(clamavClient.port).chunkSize(chunkSize).build()
+                .scan(eicar.inputStream())
         }
 
         // Then: the daemon reassembles the stream before scanning it
@@ -244,8 +249,33 @@ class ClamavClientIT {
         }
 
         // When / Then
-        val exception = assertThrows<ClamavException> { clamavClient.scan(oneGibibyte) }
-        then(exception.cause).isInstanceOf(StreamSizeLimitException::class.java)
+        assertThrows<StreamSizeLimitException> { clamavClient.scan(oneGibibyte) }
+    }
+
+    @Test
+    fun `should detect a virus in a file copied to a ClamAV server (all-match scan)`() {
+        val virusFound = assertDoesNotThrow {
+            clamavClient.allMatchScanServerPath(SERVER_EICAR_PATH)
+        }
+
+        then(virusFound).isEqualTo(
+            ScanResult.VirusFound(mapOf(SERVER_EICAR_PATH.pathString to listOf(EICAR_SIGNATURE)))
+        )
+    }
+
+    @Test
+    fun `should stop at the first infected file of a directory copied to a ClamAV server (all-match scan)`() {
+        val virusFound = assertDoesNotThrow {
+            clamavClient.allMatchScanServerPath(SERVER_TMP_PATH)
+        }
+
+        then(virusFound).isExactlyInstanceOf(ScanResult.VirusFound::class.java)
+        with(virusFound as ScanResult.VirusFound) {
+            // the order in which clamd walks the directory is not guaranteed: either copy may be reported
+            then(this.foundViruses).hasSize(1)
+            then(this.foundViruses.keys.single()).isIn(SERVER_EICAR_PATH.pathString, SERVER_EICAR_COPY_PATH.pathString)
+            then(this.foundViruses.values.single()).containsExactly(EICAR_SIGNATURE)
+        }
     }
 
     class KGenericContainer(imageName: String) : GenericContainer<KGenericContainer>(imageName)
